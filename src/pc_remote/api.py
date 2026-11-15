@@ -2,6 +2,7 @@
 native app later."""
 from __future__ import annotations
 
+import platform
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,14 +48,18 @@ def build_router(cfg: RemoteConfig, host: Host, prefix: str = "/api/v1/remote") 
             raise HTTPException(404, f"'{feature}' is not enabled on this computer")
         return host.require(permission)
 
-    def unsupported(e: Exception) -> HTTPException:
-        return HTTPException(501, str(e))
+    def os_call(fn: Callable[..., Any], *args: Any) -> Any:
+        """Run an operating-system operation; one with no implementation here is a 501."""
+        try:
+            return fn(*args)
+        except system.Unsupported as e:
+            raise HTTPException(501, str(e)) from e
 
     @r.get("/info")
     def info() -> dict[str, Any]:
         host.require("view")
-        st = {"hostname": system.platform.node(), "platform": system.platform.system()}
-        return {**st, "features": [f for f in FEATURES if cfg.has(f)],
+        return {"hostname": platform.node(), "platform": platform.system(),
+                "features": [f for f in FEATURES if cfg.has(f)],
                 "actions": sorted(cfg.actions) if cfg.has("actions") else [],
                 "power": [p for p in POWER_ACTIONS if p in cfg.power] if cfg.has("power") else [],
                 "media": sorted(system.MEDIA_KEYS) if cfg.has("media") else [],
@@ -78,30 +83,21 @@ def build_router(cfg: RemoteConfig, host: Host, prefix: str = "/api/v1/remote") 
     @r.get("/clipboard")
     def clipboard_get() -> dict[str, str]:
         actor = gate("clipboard", "control")  # reading can expose secrets, so it is not a "view"
-        try:
-            text = system.clipboard_get()
-        except system.Unsupported as e:
-            raise unsupported(e)
+        text = os_call(system.clipboard_get)
         host.audit(actor, "remote.clipboard.read", {"chars": len(text)})
         return {"text": text}
 
     @r.put("/clipboard")
     def clipboard_set(body: ClipboardBody) -> dict[str, int]:
         actor = gate("clipboard", "control")
-        try:
-            system.clipboard_set(body.text)
-        except system.Unsupported as e:
-            raise unsupported(e)
+        os_call(system.clipboard_set, body.text)
         host.audit(actor, "remote.clipboard.write", {"chars": len(body.text)})
         return {"chars": len(body.text)}
 
     @r.get("/screenshot")
     def screenshot(scale: float = 0.5) -> Response:
         actor = gate("screenshot", "control")
-        try:
-            data = system.screenshot_jpeg(scale)
-        except system.Unsupported as e:
-            raise unsupported(e)
+        data = os_call(system.screenshot_jpeg, scale)
         host.audit(actor, "remote.screenshot", {"bytes": len(data)})
         return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
@@ -110,10 +106,7 @@ def build_router(cfg: RemoteConfig, host: Host, prefix: str = "/api/v1/remote") 
         gate("media", "control")
         if key not in system.MEDIA_KEYS:
             raise HTTPException(404, f"unknown media key '{key}'")
-        try:
-            system.media_key(key)
-        except system.Unsupported as e:
-            raise unsupported(e)
+        os_call(system.media_key, key)
         return {"sent": key}
 
     @r.post("/power/{action}")
@@ -123,7 +116,7 @@ def build_router(cfg: RemoteConfig, host: Host, prefix: str = "/api/v1/remote") 
             raise HTTPException(404, f"power action '{action}' is not enabled")
         if not body.confirm:
             raise HTTPException(400, "send {\"confirm\": true} to proceed")
-        host.audit(actor, "remote.power", {"operation": action})
+        host.audit(actor, "remote.power", {"action": action})
         system.power(action)
         return {"started": action}
 

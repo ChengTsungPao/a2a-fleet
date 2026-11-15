@@ -129,6 +129,19 @@ class Fleet:
             return self.local.store.usage(time.time() - days * 86400)
         return await self._peer(node, caller, "GET", "/usage", params={"days": days})
 
+    async def audit(self, node: str | None, caller: Principal, limit: int = 100,
+                    before_seq: int | None = None, task_id: str | None = None) -> list[dict[str, Any]]:
+        if self.is_local(node):
+            events = self.local.store.list_audit(min(max(limit, 1), 1000), before_seq, task_id)
+            return [e.model_dump() for e in events]
+        return await self._peer(node, caller, "GET", "/audit",
+                                {"limit": limit, "before_seq": before_seq, "task_id": task_id})
+
+    async def verify_audit(self, node: str | None, caller: Principal) -> dict[str, Any]:
+        if self.is_local(node):
+            return self.local.store.verify_audit()
+        return await self._peer(node, caller, "GET", "/audit/verify")
+
     async def wait(self, task_id: str, node: str | None, caller: Principal,
                    timeout_s: float) -> dict[str, Any]:
         """Poll until the task is terminal or the (short) timeout passes."""

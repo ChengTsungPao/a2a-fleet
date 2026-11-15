@@ -18,7 +18,7 @@ PEER_TOKEN = "tok-a-on-b"
 def pair(tmp_path):
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()
-    cfg_b = make_config(tmp_path / "b", node_name="node-b")
+    cfg_b = make_config(tmp_path / "b", node_name="node-b", labels=["gpu"])
     cfg_b.auth.tokens.append(TokenConfig(
         name="node-a", role="operator", token_sha256=hash_token(PEER_TOKEN), forwarder=True))
     with TestClient(create_app(cfg_b)) as client_b:
@@ -61,6 +61,15 @@ def test_delegation_is_forwarded_and_attributed(pair):
     log = a.get(f"/api/v1/tasks/{task['id']}/log", params={"node": "node-b"}, headers=H(OPERATOR)).json()
     assert "REMOTE" in log["text"]
     assert a.get(f"/api/v1/tasks/{task['id']}", headers=H(OPERATOR)).status_code == 404  # not on A
+
+
+def test_auto_placement_follows_labels_across_nodes(pair):
+    a, _ = pair
+    body = {"target_node": "auto", "agent": "echo", "instruction": "x"}
+    here = a.post("/api/v1/tasks", headers=H(OPERATOR), json=body).json()
+    assert here["node"] == "node-a"  # equal load: no network hop
+    there = a.post("/api/v1/tasks", headers=H(OPERATOR), json={**body, "requires": ["gpu"]}).json()
+    assert there["node"] == "node-b" and there["requester"] == "node-a>desktop"
 
 
 def test_peer_errors_keep_their_status(pair):

@@ -172,7 +172,8 @@ class Store:
             return [r["data"] for r in self._db.execute(q, args).fetchall()]
 
     # ---- audit (append-only, hash-chained) ----
-    def audit(self, actor: str, action: str, task_id: str | None = None, **detail: Any) -> None:
+    def audit(self, actor: str, action: str, task_id: str | None = None, /, **detail: Any) -> None:
+        # Positional-only, so a detail key may be called "action" or "actor".
         d = json.dumps(detail, sort_keys=True, default=str, ensure_ascii=False)
         ts = time.time()
         with self._lock:
