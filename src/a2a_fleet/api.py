@@ -10,6 +10,8 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Query, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from . import discovery
@@ -66,15 +68,26 @@ class RespondBody(BaseModel):
     body: Any = None
 
 
-def build_public_router(pairing: PairingManager) -> APIRouter:
-    """The only endpoints that need no token: discovery and claiming a pairing code."""
-    r = APIRouter(prefix="/pair")
+def build_public_router(pairing: PairingManager, fleet: Fleet) -> APIRouter:
+    """Endpoints that take no bearer token, each with its own proof instead:
+    discovery (nothing secret), claiming a pairing code (the code), and chat
+    platform webhooks (the platform's signature)."""
+    r = APIRouter()
 
-    @r.get("/hello")
+    @r.post("/bots/{name}/webhook")
+    async def bot_webhook(name: str, request: Request) -> JSONResponse:
+        bot = fleet.local.bots.get(name)
+        if bot is None or bot.receives != "webhook":
+            return JSONResponse({"detail": "no such bot"}, status_code=404)
+        headers = {k.lower(): v for k, v in request.headers.items()}
+        status, body = await run_in_threadpool(bot.handle_webhook, headers, await request.body())
+        return JSONResponse(body, status_code=status)
+
+    @r.get("/pair/hello")
     async def hello() -> dict[str, Any]:
         return pairing.hello()
 
-    @r.post("/claim")
+    @r.post("/pair/claim")
     async def claim(body: ClaimBody, request: Request) -> dict[str, Any]:
         return pairing.claim(body, request.client.host if request.client else "127.0.0.1")
 

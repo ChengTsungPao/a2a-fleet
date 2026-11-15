@@ -77,12 +77,16 @@ class MemoryProviderConfig(BaseModel):
 
 
 class NotifierConfig(BaseModel):
-    kind: str  # "telegram" | "webhook"
+    kind: str  # "webhook", or a chat platform: "telegram" | "line" | "slack" | "discord"
     events: list[str] = ["task.finished", "approval.requested"]
     url: str | None = None
     secret_env: str | None = None
     bot_token_env: str | None = None
     chat_id: str | None = None
+    # Chat bots (see bots/): put Approve / Reject buttons on approval requests ...
+    approve: bool = False
+    # ... and accept decisions only from these sender ids (default: the chat_id itself).
+    allow: list[str] = []
 
 
 class PeerConfig(BaseModel):

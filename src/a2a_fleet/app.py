@@ -101,7 +101,7 @@ def create_app(cfg: Config, link_http: httpx.AsyncClient | None = None) -> Fleet
     app.add_exception_handler(PeerError, _err(502))
 
     app.include_router(build_router(fleet, conversations, pairing))
-    app.include_router(build_public_router(pairing))
+    app.include_router(build_public_router(pairing, fleet))
     if cfg.remote.enabled:
         app.include_router(pc_remote.build_router(cfg.remote, _remote_host(service)))
 

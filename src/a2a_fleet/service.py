@@ -19,8 +19,9 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .agents import load_adapters
+from .agents import Invocation, load_adapters
 from .auth import Principal
+from .bots import build_bots, start_polling
 from .config import Config
 from .memory import MemoryResolver
 from .models import (TERMINAL, Approval, ApprovalDecision, DelegationPacket, LogChunk, Task,
@@ -66,7 +67,8 @@ class FleetService:
         self.store = Store(Path(cfg.data_dir) / "fleet.db")
         self.policy = PolicyEngine(cfg)
         self.memory = MemoryResolver(cfg.memory)
-        self.notify = NotificationHub(cfg)
+        self.bots = build_bots(self)  # chat platforms that notify and take approvals
+        self.notify = NotificationHub(cfg, self.bots)
         self.adapters = load_adapters(cfg.agents)
         self._queue: queue.Queue[str | None] = queue.Queue()
         self._lock = threading.RLock()
@@ -83,10 +85,13 @@ class FleetService:
         for i in range(self.cfg.max_concurrent_tasks):
             self._spawn(self._worker, f"fleet-worker-{i}")
         self._spawn(self._janitor, "fleet-janitor")
+        start_polling(self.bots)
         self.store.audit("system", "node.started", version=__version__)
 
     def stop(self) -> None:
         self._stop.set()
+        for bot in self.bots.values():
+            bot.stop()
         for ev in list(self._cancel.values()):
             ev.set()
         for _ in self._threads:
@@ -251,64 +256,80 @@ class FleetService:
                 log.exception("worker crashed on %s", task_id)
 
     def _run(self, task_id: str) -> None:
-        with self._lock:
-            task = self.store.get_task(task_id)
-            if task is None or task.status is not TaskStatus.QUEUED:
-                return  # cancelled while queued
-            cancel = self._cancel[task_id] = threading.Event()
-            task.status, task.started_at = TaskStatus.RUNNING, time.time()
-            self.store.save_task(task)
-            self.store.audit("system", "task.started", task.id)
+        """One task, start to finish: claim it, run the agent, record the outcome."""
+        claimed = self._claim(task_id)
+        if claimed is None:
+            return  # cancelled while queued
+        task, cancel = claimed
         adapter = self.adapters[task.packet.agent]
         out, err = self._log_path(task_id, "stdout"), self._log_path(task_id, "stderr")
         timeout = task.packet.timeout_s or adapter.cfg.timeout_s or self.cfg.default_timeout_s
-        outcome: TaskStatus | None = None
         try:
             prompt = self.memory.build_prompt(task.packet.instruction, task.packet.memory_ref)
-            inv = adapter.build(task, prompt)
-            with open(out, "wb") as fo, open(err, "wb") as fe:
-                proc = subprocess.Popen(
-                    inv.argv, cwd=task.workdir, stdout=fo, stderr=fe,
-                    stdin=subprocess.PIPE if inv.stdin is not None else subprocess.DEVNULL,
-                    env={**os.environ, **inv.env, "FLEET_TASK_ID": task.id, "FLEET_NODE": task.node},
-                    **({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
-                       if sys.platform == "win32" else {"start_new_session": True}),
-                )
-                if inv.stdin is not None:
-                    threading.Thread(target=_feed, args=(proc, inv.stdin), daemon=True).start()
-                deadline = time.time() + timeout
-                while True:
-                    try:
-                        proc.wait(timeout=0.25)
-                        break
-                    except subprocess.TimeoutExpired:
-                        if cancel.is_set():
-                            outcome = TaskStatus.INTERRUPTED if self._stop.is_set() else TaskStatus.CANCELLED
-                        elif time.time() > deadline:
-                            outcome = TaskStatus.TIMED_OUT
-                        if outcome:
-                            kill_tree(proc)
-                            proc.wait(timeout=30)
-                            break
-            task.exit_code = proc.returncode
-            if outcome is None:
-                result = adapter.parse(out, err, proc.returncode)
+            stopped, task.exit_code = self._execute(task, adapter.build(task, prompt), out, err, timeout, cancel)
+            if stopped is None:
+                result = adapter.parse(out, err, task.exit_code)
                 outcome = TaskStatus.SUCCEEDED if result.ok else TaskStatus.FAILED
                 task.summary = result.summary[: self.cfg.summary_max_chars]
                 task.session_id = result.session_id
                 task.meta.update(result.meta)
                 if not result.ok:
-                    task.error = f"agent exited with code {proc.returncode}"
+                    task.error = f"agent exited with code {task.exit_code}"
             else:
+                outcome = stopped
                 task.error = {TaskStatus.TIMED_OUT: f"timed out after {timeout}s",
                               TaskStatus.CANCELLED: "cancelled",
-                              TaskStatus.INTERRUPTED: "daemon stopped"}[outcome]
-        except Exception as e:
+                              TaskStatus.INTERRUPTED: "daemon stopped"}[stopped]
+        except Exception as e:  # bad memory ref, missing executable, unreadable output, ...
             outcome, task.error = TaskStatus.FAILED, f"{type(e).__name__}: {e}"
         finally:
             self._cancel.pop(task_id, None)
         with self._lock:
             self._finish(task, outcome)
+
+    def _claim(self, task_id: str) -> tuple[Task, threading.Event] | None:
+        """Move a queued task to running and register its cancel signal."""
+        with self._lock:
+            task = self.store.get_task(task_id)
+            if task is None or task.status is not TaskStatus.QUEUED:
+                return None
+            cancel = self._cancel[task_id] = threading.Event()
+            task.status, task.started_at = TaskStatus.RUNNING, time.time()
+            self.store.save_task(task)
+            self.store.audit("system", "task.started", task.id)
+        return task, cancel
+
+    def _execute(self, task: Task, inv: Invocation, out: Path, err: Path, timeout: float,
+                 cancel: threading.Event) -> tuple[TaskStatus | None, int]:
+        """Run the agent process to the end, or stop it on cancel / timeout.
+
+        Returns (why it was stopped, or None if it ended by itself; exit code).
+        Output goes straight to the log files, so it never passes through memory.
+        """
+        own_group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
+                     if sys.platform == "win32" else {"start_new_session": True})  # so the whole tree can be killed
+        with open(out, "wb") as fo, open(err, "wb") as fe:
+            proc = subprocess.Popen(
+                inv.argv, cwd=task.workdir, stdout=fo, stderr=fe,
+                stdin=subprocess.PIPE if inv.stdin is not None else subprocess.DEVNULL,
+                env={**os.environ, **inv.env, "FLEET_TASK_ID": task.id, "FLEET_NODE": task.node}, **own_group)
+            if inv.stdin is not None:
+                threading.Thread(target=_feed, args=(proc, inv.stdin), daemon=True).start()
+            deadline = time.time() + timeout
+            while True:
+                try:
+                    proc.wait(timeout=0.25)
+                    return None, proc.returncode
+                except subprocess.TimeoutExpired:
+                    if cancel.is_set():
+                        stopped = TaskStatus.INTERRUPTED if self._stop.is_set() else TaskStatus.CANCELLED
+                    elif time.time() > deadline:
+                        stopped = TaskStatus.TIMED_OUT
+                    else:
+                        continue
+                    kill_tree(proc)
+                    proc.wait(timeout=30)
+                    return stopped, proc.returncode
 
     # ---- housekeeping ----
     def sweep(self, now: float | None = None) -> None:
