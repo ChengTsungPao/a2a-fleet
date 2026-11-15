@@ -19,7 +19,7 @@ fleet = "a2a_fleet.cli:main"
 pc-remote = "pc_remote.standalone:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "ruff>=0.6"]
 
 [build-system]
 requires = ["hatchling"]
@@ -30,3 +30,10 @@ packages = ["src/a2a_fleet", "src/pc_remote"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 130
+
+[tool.ruff.lint]
+select = ["E9", "F", "B"]
+ignore = ["B008"]  # FastAPI declares query parameters as call defaults

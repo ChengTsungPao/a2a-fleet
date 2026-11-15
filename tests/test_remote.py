@@ -135,3 +135,40 @@ def test_pc_remote_does_not_import_the_fleet():
     src = pathlib.Path(system.__file__).parent
     for f in src.glob("*.py"):
         assert "a2a_fleet" not in f.read_text(encoding="utf-8"), f.name
+
+
+def test_standalone_refuses_unsafe_starts(monkeypatch, capsys):
+    from pc_remote.standalone import main
+
+    monkeypatch.delenv("PC_REMOTE_TOKEN", raising=False)
+    with pytest.raises(SystemExit, match="PC_REMOTE_TOKEN"):
+        main(["serve"])
+    monkeypatch.setenv("PC_REMOTE_TOKEN", "short")
+    with pytest.raises(SystemExit, match="at least 16"):
+        main(["serve"])
+    monkeypatch.setenv("PC_REMOTE_TOKEN", "a-long-standalone-token")
+    with pytest.raises(SystemExit, match="every interface"):
+        main(["serve", "--host", "0.0.0.0"])
+
+
+def test_system_helpers(tmp_path):
+    for action in ("lock", "sleep", "restart", "shutdown"):
+        command = system.power_command(action)
+        assert command and all(isinstance(part, str) for part in command)
+    with pytest.raises(KeyError):
+        system.media_key("eject")
+
+    root = tmp_path / "root"
+    (root / "b-dir").mkdir(parents=True)
+    (root / "A.txt").write_text("x")
+    (root / "c.txt").write_text("xyz")
+    assert [e["name"] for e in system.list_dir(root)] == ["b-dir", "A.txt", "c.txt"]  # folders first, then by name
+    assert system.list_dir(root, limit=1)[0]["name"] == "b-dir"
+    assert system.resolve_under(str(root / "A.txt"), [str(root)]) == (root / "A.txt").resolve()
+    with pytest.raises(PermissionError):
+        system.resolve_under(str(tmp_path), [str(root)])
+
+    slow = system.run_action([PY, "-c", "import time; time.sleep(5)"], timeout=1)
+    assert slow == {"exit_code": None, "output": "timed out after 1s"}
+    failed = system.run_action([PY, "-c", "import sys; print('oops'); sys.exit(4)"], timeout=10)
+    assert failed["exit_code"] == 4 and "oops" in failed["output"]

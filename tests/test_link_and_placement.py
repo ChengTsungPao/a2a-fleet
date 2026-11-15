@@ -2,7 +2,6 @@
 import asyncio
 
 import httpx
-import pytest
 from fastapi.testclient import TestClient
 
 from a2a_fleet.app import create_app

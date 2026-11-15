@@ -88,7 +88,8 @@ class NotifierConfig(BaseModel):
 class PeerConfig(BaseModel):
     name: str
     url: str = ""  # not needed for transport = "mailbox"
-    token_env: str = ""
+    token_env: str = ""  # environment variable holding this node's token on the peer
+    token: str | None = None  # set by pairing (managed.toml); prefer token_env in fleet.toml
     transport: str = "http"  # "http" | "mailbox" | a plugin kind; see transports.py
 
 
@@ -149,6 +150,9 @@ class Config(BaseModel):
     # notifiers or transports through the public registries.
     plugins: list[str] = []
     extra: dict[str, Any] = Field(default_factory=dict)  # free-form, for plugins
+    # Where pairing stores what it learns (managed.toml beside the config). Set by
+    # load_config; None means "keep it in memory only" (tests, embedded use).
+    state_file: Path | None = Field(None, exclude=True)
 
     @model_validator(mode="after")
     def _unique_names(self) -> "Config":
@@ -171,9 +175,18 @@ def config_path(explicit: str | os.PathLike[str] | None = None) -> Path:
 
 
 def load_config(path: str | os.PathLike[str] | None = None) -> Config:
+    """Read fleet.toml and merge in what pairing has learned (managed.toml)."""
+    from . import state  # late import: state builds on the models above
+
     p = config_path(path)
     with open(p, "rb") as f:
-        return Config.model_validate(tomllib.load(f))
+        cfg = Config.model_validate(tomllib.load(f))
+    cfg.state_file = p.parent / state.MANAGED_FILE
+    managed = state.load(cfg.state_file)
+    # fleet.toml wins when both define the same name.
+    cfg.auth.tokens += [t for t in managed.tokens if all(t.name != x.name for x in cfg.auth.tokens)]
+    cfg.peers += [m for m in managed.peers if cfg.peer(m.name) is None and m.name != cfg.node_name]
+    return cfg
 
 
 def toml_str(s: str) -> str:
@@ -200,6 +213,10 @@ kind = "claude"
 
 [agents.codex]
 kind = "codex"
+
+# [agents.antigravity]
+# kind = "antigravity"
+# extra_args = ["--mode", "accept-edits"]
 
 # Whitelisted one-tap actions (the instruction is the action name, never a shell string).
 # [agents.action]

@@ -1,4 +1,4 @@
-"""Built-in adapter kinds: claude, codex, command, action."""
+"""Built-in adapter kinds: claude, codex, antigravity, command, action."""
 from __future__ import annotations
 
 import json
@@ -85,6 +85,36 @@ class CodexAdapter(_CliAdapter):
         if exit_code != 0 or last is None:
             return AgentResult(False, error or tail(stderr) or last or "agent produced no result", session)
         return AgentResult(True, last, session)
+
+
+@register("antigravity")
+class AntigravityAdapter(_CliAdapter):
+    """Antigravity CLI (`agy`). Its print mode takes the prompt as an argument, so the
+    NDJSON stream mode is used instead: the prompt still travels on stdin."""
+
+    default_command = "agy"
+
+    def build(self, task: Task, prompt: str) -> Invocation:
+        argv = [*self._base(), "--input-format", "stream-json", "--output-format", "stream-json",
+                *self.cfg.extra_args]
+        if task.packet.resume_session:
+            argv += ["--conversation", task.packet.resume_session]
+        message = {"event": "user", "message": {"role": "user", "content": prompt}}
+        return Invocation(argv, stdin=json.dumps(message, ensure_ascii=False) + "\n", env=self.cfg.env)
+
+    def parse(self, stdout: Path, stderr: Path, exit_code: int) -> AgentResult:
+        result, session = None, None
+        for ev in _json_lines(stdout):
+            session = ev.get("conversation_id") or (ev.get("step_update") or {}).get("conversation_id") or session
+            if ev.get("event") == "result":
+                result = ev.get("result") or {}
+        if result is None:
+            return AgentResult(False, tail(stderr) or tail(stdout) or "agent produced no result", session)
+        session = result.get("conversation_id") or session
+        ok = exit_code == 0 and result.get("status") == "SUCCESS"
+        text = str(result.get("response") or result.get("error") or "").strip()
+        meta = {k: result[k] for k in ("num_turns", "duration_seconds") if k in result}
+        return AgentResult(ok, text, session, meta)
 
 
 @register("command")

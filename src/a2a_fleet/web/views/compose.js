@@ -1,13 +1,13 @@
 // New task: node, agent and instruction are required; everything else is optional.
 
-import { api, chatAgents, fill, guard, h, onlineNodes, option, prefs, taskHref } from "../lib.js";
+import { api, chatAgents, fill, guard, h, onlineNodes, option, prefs, submitOnCtrlEnter, taskHref } from "../lib.js";
 
 export async function view(render, _args, q) {
   const list = await onlineNodes();
   const node = h("select", { id: "f-node" }, option("auto", "Auto (least busy)"), list.map((n) => option(n.name)));
   const agent = h("select", { id: "f-agent" });
   const workdir = h("input", { id: "f-workdir", placeholder: "node default", autocapitalize: "off", spellcheck: false });
-  const instruction = h("textarea", { id: "f-inst", required: true, placeholder: "What should the agent do? It cannot see your other conversations, so be specific." });
+  const instruction = submitOnCtrlEnter(h("textarea", { id: "f-inst", required: true, placeholder: "What should the agent do? It cannot see your other conversations, so be specific." }));
   const requires = h("input", { id: "f-req", placeholder: "gpu, cloud, windows…", autocapitalize: "off", spellcheck: false });
   const mem = h("input", { id: "f-mem", placeholder: "mem://project/key, mem://…", autocapitalize: "off", spellcheck: false });
   const resume = h("input", { id: "f-resume", placeholder: "session id", autocapitalize: "off", spellcheck: false });
@@ -33,6 +33,7 @@ export async function view(render, _args, q) {
 
   const submit = h("button", { class: "primary" }, "Delegate");
   render(h("form", {
+    class: "narrow",
     onsubmit: guard(async (e) => {
       e.preventDefault(); submit.disabled = true;
       try {

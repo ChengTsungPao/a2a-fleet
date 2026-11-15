@@ -1,4 +1,7 @@
-"""`fleet` command: node administration and a small REST client."""
+"""`fleet` command: node administration and a small REST client.
+
+Onboarding commands (setup, discover, pair, connect, autostart) are in cli_setup.py.
+"""
 from __future__ import annotations
 
 import argparse
@@ -72,18 +75,38 @@ def cmd_audit_verify(a: argparse.Namespace) -> None:
 
 
 # ---- REST client ----
+def local_endpoint(a: argparse.Namespace) -> tuple[str, str | None]:
+    """Which node to talk to, and with which token.
+
+    --url / FLEET_URL / FLEET_TOKEN win. Without them, use this machine's own
+    node: its address from the config and the admin token `fleet setup` saved.
+    """
+    from . import state
+
+    url, token = a.url or os.environ.get("FLEET_URL"), os.environ.get("FLEET_TOKEN")
+    path = config_path(a.config)
+    if not (url and token) and path.is_file():
+        cfg = load_config(path)
+        url = url or f"http://{cfg.bind_host}:{cfg.port}"
+        token = token or state.read_admin_token(path)
+    return (url or "http://127.0.0.1:8765").rstrip("/"), token
+
+
 def _client(a: argparse.Namespace) -> httpx.Client:
-    url = a.url or os.environ.get("FLEET_URL") or "http://127.0.0.1:8765"
-    token = os.environ.get("FLEET_TOKEN")
+    url, token = local_endpoint(a)
     if not token:
-        sys.exit("Set FLEET_TOKEN (and FLEET_URL if the node is not on 127.0.0.1:8765)")
-    return httpx.Client(base_url=url.rstrip("/") + "/api/v1", timeout=30,
-                        headers={"Authorization": f"Bearer {token}"})
+        sys.exit("No token: run `fleet setup` on this machine, or set FLEET_TOKEN (and FLEET_URL).")
+    c = httpx.Client(base_url=url + "/api/v1", timeout=30, headers={"Authorization": f"Bearer {token}"})
+    c.node_url = url
+    return c
 
 
 def _call(c: httpx.Client, method: str, path: str, **kw: Any) -> Any:
     kw["params"] = {k: v for k, v in kw.get("params", {}).items() if v is not None}
-    r = c.request(method, path, **kw)
+    try:
+        r = c.request(method, path, **kw)
+    except httpx.ConnectError:
+        sys.exit(f"No node is answering at {getattr(c, 'node_url', c.base_url)}. Start it with `fleet serve`.")
     if r.status_code >= 400:
         try:
             detail = r.json().get("detail")
@@ -270,6 +293,9 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("-f", "--follow", action="store_true")
     s.set_defaults(fn=cmd_log)
 
+    from . import cli_setup  # onboarding commands live in their own module
+
+    cli_setup.register(sub)
     a = p.parse_args(argv)
     a.fn(a)
 

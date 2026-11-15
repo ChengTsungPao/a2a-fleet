@@ -120,3 +120,35 @@ def test_mcp_tools(client):
 def test_mcp_respects_scopes(client):
     res, _ = _tool(client, VIEWER, "start_task", {"instruction": "x", "agent": "echo"})
     assert res["isError"]
+
+
+def test_every_mcp_tool_answers(client):
+    """Each tool is a thin wrapper; call all of them once through the real MCP endpoint."""
+    def call(name, **args):
+        res, data = _tool(client, OPERATOR, name, args)
+        assert not res.get("isError"), (name, res)
+        structured = res.get("structuredContent") or {}
+        return structured["result"] if "result" in structured else data  # lists arrive as structured content
+
+    assert call("list_nodes")[0]["name"] == "test-node"
+    task = call("start_task", instruction="mcp sweep", agent="echo", target_node="auto", idempotency_key="sweep")
+    assert call("wait_task", task_id=task["task_id"], timeout_s=20)["status"] == "succeeded"
+    assert call("get_status", task_id=task["task_id"])["summary"] == "MCP SWEEP"
+    assert "MCP SWEEP" in call("get_log", task_id=task["task_id"])["text"]
+    assert call("list_tasks", status=["succeeded"])[0]["task_id"] == task["task_id"]
+    slow = call("start_task", instruction="x", agent="sleep")
+    call("cancel_task", task_id=slow["task_id"])
+    assert call("wait_task", task_id=slow["task_id"], timeout_s=20)["status"] == "cancelled"
+
+    asked = call("ask_agent", message="direct", agent="echo", wait_s=20)
+    assert asked["status"] == "replied" and "DIRECT" in asked["reply"]
+    assert call("get_reply", thread_id=asked["thread_id"], wait_s=1)["status"] == "replied"
+    room = call("start_conversation", topic="t", max_turns=4,
+                participants=[{"name": "a", "agent": "sleep"}, {"name": "b", "agent": "echo"}])
+    assert call("post_message", conversation_id=room["conversation_id"], text="hello")["messages"][-1]["author"] == "human:desktop"
+    assert call("stop_conversation", conversation_id=room["conversation_id"])["status"] == "stopped"
+    kinds = {c["conversation_id"]: c["kind"] for c in call("list_conversations")}
+    assert kinds == {asked["thread_id"]: "direct", room["conversation_id"]: "room"}
+    # errors come back as tool errors, not as crashes
+    res, _ = _tool(client, OPERATOR, "get_status", {"task_id": "t_missing"})
+    assert res["isError"]

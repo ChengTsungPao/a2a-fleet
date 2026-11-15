@@ -58,9 +58,10 @@ class HttpTransport(PeerTransport):
 
     async def request(self, caller, method, path, params=None, json=None):
         name = self.peer.name
-        token = os.environ.get(self.peer.token_env)
+        token = self.peer.token or os.environ.get(self.peer.token_env or "")
         if not token:
-            raise PeerError(502, f"environment variable {self.peer.token_env} for peer '{name}' is not set")
+            raise PeerError(502, f"no token for peer '{name}': pair with it (`fleet pair`) or set "
+                                 f"{self.peer.token_env or 'token_env'}")
         try:
             r = await self._http.request(
                 method, self.peer.url.rstrip("/") + "/api/v1" + path,

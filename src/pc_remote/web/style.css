@@ -83,5 +83,19 @@ pre.out { margin: 10px 0 0; padding: 10px 12px; background: var(--sunk); border-
 .banner { border-radius: var(--radius); padding: 10px 14px; margin-bottom: 12px; font-size: 14px; background: var(--warn-bg); color: var(--warn); }
 .banner.bad { background: var(--no-bg); color: var(--no); }
 .empty { text-align: center; color: var(--muted); padding: 32px 16px; }
+/* Desktop: sections move to a left rail and the controls spread into columns. */
+@media (min-width: 900px) {
+  body { padding: var(--top-h) 0 32px 190px; }
+  .tabs { inset: var(--top-h) auto 0 0; width: 190px; height: auto; flex-direction: column; gap: 2px; padding: 12px 8px;
+    border-top: 0; border-right: 1px solid var(--line); }
+  .tabs a { flex: 0 0 44px; flex-direction: row; justify-content: flex-start; gap: 10px; font-size: 14px; padding: 0 12px; border-radius: 8px; }
+  .tabs a[aria-current="page"] { background: var(--accent-soft); }
+  main { max-width: 1100px; padding: 24px 32px; }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+  .grid3 { max-width: 420px; }
+  textarea, .file { max-width: 760px; }
+  .screen-wrap { max-height: calc(100vh - 230px); }
+  button:hover:not(:disabled) { filter: brightness(1.06); }
+}
 #toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--tabs-h) + 24px); z-index: 9; max-width: 90vw;
   background: var(--fg); color: var(--bg); padding: 10px 16px; border-radius: 10px; font-size: 14px; }
