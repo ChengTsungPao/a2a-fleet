@@ -3,18 +3,24 @@
 Every operation takes a node name. If it is this node (or omitted) the local
 `FleetService` handles it; otherwise the same REST call is made against the
 peer through its transport (see transports.py), carrying the original
-caller's name for the peer's audit log.
+caller's name for the peer's audit log. `target_node = "auto"` picks a node
+by labels, agent availability and load.
 """
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
 
+from . import link  # noqa: F401  (registers the "mailbox" transport)
 from .auth import Principal
 from .config import Config
 from .models import TERMINAL, ApprovalDecision, DelegationPacket, TaskStatus
+from .policy import PolicyError
 from .service import FleetService, NotFound
 from .transports import TRANSPORTS, PeerError, PeerTransport
+
+AUTO = "auto"
 
 
 class Fleet:
@@ -34,6 +40,9 @@ class Fleet:
     def is_local(self, node: str | None) -> bool:
         return node in (None, "", self.cfg.node_name)
 
+    def transport(self, node: str) -> PeerTransport | None:
+        return self._transports.get(node)
+
     async def _peer(self, node: str, caller: Principal, method: str, path: str,
                     params: dict[str, Any] | None = None, json: Any = None) -> Any:
         transport = self._transports.get(node)
@@ -42,7 +51,7 @@ class Fleet:
             raise NotFound(f"unknown node '{node}'; known nodes: {known}")
         return await transport.request(caller.name, method, path, params, json)
 
-    # ---- operations ----
+    # ---- nodes and placement ----
     async def nodes(self, caller: Principal) -> list[dict[str, Any]]:
         async def probe(name: str) -> dict[str, Any]:
             try:
@@ -53,7 +62,31 @@ class Fleet:
         peers = await asyncio.gather(*(probe(p.name) for p in self.cfg.peers))
         return [{**self.local.node_info(), "self": True}, *peers]
 
+    async def place(self, packet: DelegationPacket, caller: Principal) -> str:
+        """Choose a node for an "auto" delegation: must be online, offer the agent
+        and carry every required label; among those, the least loaded wins and
+        this node wins ties (no network hop)."""
+        need = set(packet.requires)
+        candidates = []
+        for n in await self.nodes(caller):
+            if not n.get("online"):
+                continue
+            if not any(a["name"] == packet.agent and a["available"] for a in n.get("agents", [])):
+                continue
+            if not need <= set(n.get("labels", [])):
+                continue
+            load = (n.get("running", 0) + n.get("queued", 0)) / max(n.get("max_concurrent_tasks", 1), 1)
+            candidates.append((load, 0 if n.get("self") else 1, n["name"]))
+        if not candidates:
+            raise PolicyError(f"no online node offers agent '{packet.agent}'"
+                              + (f" with labels {sorted(need)}" if need else ""))
+        return min(candidates)[2]
+
+    # ---- task operations ----
     async def submit(self, packet: DelegationPacket, caller: Principal) -> dict[str, Any]:
+        if packet.target_node == AUTO:
+            caller.require("run")
+            packet = packet.model_copy(update={"target_node": await self.place(packet, caller)})
         if self.is_local(packet.target_node):
             return self.local.submit(packet, caller).model_dump(mode="json")
         return await self._peer(packet.target_node, caller, "POST", "/tasks",
@@ -90,6 +123,11 @@ class Fleet:
             return self.local.decide(task_id, decision, caller).model_dump(mode="json")
         return await self._peer(node, caller, "POST", f"/tasks/{task_id}/approval",
                                 json=decision.model_dump())
+
+    async def usage(self, node: str | None, caller: Principal, days: float = 7) -> list[dict[str, Any]]:
+        if self.is_local(node):
+            return self.local.store.usage(time.time() - days * 86400)
+        return await self._peer(node, caller, "GET", "/usage", params={"days": days})
 
     async def wait(self, task_id: str, node: str | None, caller: Principal,
                    timeout_s: float) -> dict[str, Any]:

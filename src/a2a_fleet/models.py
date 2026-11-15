@@ -44,7 +44,8 @@ class DelegationPacket(BaseModel):
     context itself via `memory_ref`, so conversations are never shipped around.
     """
 
-    target_node: str | None = Field(None, description="Node to run on. Omit for this node.")
+    target_node: str | None = Field(None, description='Node to run on. Omit for this node; "auto" picks one.')
+    requires: list[str] = Field(default_factory=list, description='Labels the node must have when target_node is "auto".')
     agent: str = Field("claude", description="Agent name configured on the target node.")
     instruction: str = Field(..., min_length=1, max_length=100_000)
     workdir: str | None = Field(None, description="Working directory on the target node.")
@@ -55,7 +56,7 @@ class DelegationPacket(BaseModel):
     idempotency_key: str | None = Field(None, max_length=200)
     labels: dict[str, str] = Field(default_factory=dict)
 
-    _lists = field_validator("memory_ref", "callback", mode="before")(_as_list)
+    _lists = field_validator("memory_ref", "callback", "requires", mode="before")(_as_list)
 
     @field_validator("resume_session")
     @classmethod

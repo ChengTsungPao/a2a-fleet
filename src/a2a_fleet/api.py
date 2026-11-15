@@ -8,10 +8,12 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .auth import caller
+from .conversations import ConversationManager, ConversationSpec
 from .fleet import Fleet
+from .link import MailboxTransport
 from .models import ApprovalDecision, DelegationPacket
 
 
@@ -20,7 +22,22 @@ class QuickBody(BaseModel):
     workdir: str | None = None
 
 
-def build_router(fleet: Fleet) -> APIRouter:
+class MessageBody(BaseModel):
+    text: str = Field(..., min_length=1, max_length=20_000)
+    more_turns: int = Field(0, ge=0, le=100)
+
+
+class PollBody(BaseModel):
+    wait_s: float = 25
+
+
+class RespondBody(BaseModel):
+    id: str
+    status: int
+    body: Any = None
+
+
+def build_router(fleet: Fleet, conversations: ConversationManager) -> APIRouter:
     r = APIRouter(prefix="/api/v1")
 
     @r.get("/me")
@@ -77,6 +94,54 @@ def build_router(fleet: Fleet) -> APIRouter:
         body = body or QuickBody()
         packet = DelegationPacket(target_node=node, agent=body.agent, instruction=name, workdir=body.workdir)
         return await fleet.submit(packet, caller())
+
+    @r.get("/usage")
+    async def usage(node: str | None = None, days: float = 7) -> list[dict[str, Any]]:
+        """Metering per caller and agent: task count, run time, model cost."""
+        p = caller()
+        p.require("read")
+        return await fleet.usage(node, p, min(max(days, 0.01), 365))
+
+    # ---- conversations (hosted on the node that receives the request) ----
+    @r.post("/conversations", status_code=201)
+    async def start_conversation(spec: ConversationSpec) -> dict[str, Any]:
+        return conversations.start(spec, caller()).model_dump(mode="json")
+
+    @r.get("/conversations")
+    async def list_conversations(status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        caller().require("read")
+        return [{**c.model_dump(mode="json", exclude={"messages"}), "message_count": len(c.messages),
+                 "last_message": c.messages[-1].model_dump() if c.messages else None}
+                for c in conversations.list(status, limit)]
+
+    @r.get("/conversations/{conv_id}")
+    async def get_conversation(conv_id: str) -> dict[str, Any]:
+        caller().require("read")
+        return conversations.get(conv_id).model_dump(mode="json")
+
+    @r.post("/conversations/{conv_id}/messages")
+    async def post_message(conv_id: str, body: MessageBody) -> dict[str, Any]:
+        return conversations.post(conv_id, body.text, caller(), body.more_turns).model_dump(mode="json")
+
+    @r.post("/conversations/{conv_id}/stop")
+    async def stop_conversation(conv_id: str) -> dict[str, Any]:
+        return conversations.stop(conv_id, caller()).model_dump(mode="json")
+
+    # ---- reverse link: a node behind NAT collects its requests here ----
+    def _mailbox() -> MailboxTransport:
+        name = caller().name.split(">")[0]
+        transport = fleet.transport(name)
+        if not isinstance(transport, MailboxTransport):
+            raise PermissionError(f"token '{name}' does not belong to a peer with transport = \"mailbox\"")
+        return transport
+
+    @r.post("/link/poll")
+    async def link_poll(body: PollBody) -> dict[str, Any]:
+        return {"requests": await _mailbox().poll(body.wait_s)}
+
+    @r.post("/link/respond")
+    async def link_respond(body: RespondBody) -> dict[str, bool]:
+        return {"delivered": _mailbox().respond(body.id, body.status, body.body)}
 
     @r.get("/audit")
     async def audit(node: str | None = None, limit: int = 100, before_seq: int | None = None,

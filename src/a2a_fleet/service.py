@@ -207,6 +207,10 @@ class FleetService:
         counts = self.store.count_by_status()
         return {
             "name": self.cfg.node_name, "version": __version__, "online": True,
+            "kind": self.cfg.node_kind, "url": self.cfg.public_url,
+            "labels": sorted({*self.cfg.labels, platform.system().lower(), self.cfg.node_kind}),
+            "cloud": self.cfg.cloud.model_dump() if self.cfg.cloud else None,
+            "remote": list(self.cfg.remote.features) if self.cfg.remote.enabled else [],
             "platform": platform.system(), "hostname": platform.node(),
             "max_concurrent_tasks": self.cfg.max_concurrent_tasks,
             "running": counts.get("running", 0), "queued": counts.get("queued", 0),

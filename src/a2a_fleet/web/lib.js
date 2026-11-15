@@ -1,0 +1,119 @@
+// Shared building blocks for every view: DOM helpers, API client, formatting,
+// and the polling timer. Views import from here and never touch fetch or
+// innerHTML directly. All remote text is inserted as text nodes, because task
+// logs and agent messages are untrusted input.
+
+export const $ = (s) => document.querySelector(s);
+export const ACTIVE = ["queued", "running", "pending_approval"];
+
+// ---- DOM ----
+// Flatten nested arrays and drop empty values, so views can write `cond ? node : null`.
+const clean = (kids) => kids.flat(Infinity).filter((k) => k != null && k !== false);
+
+export function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "class") el.className = v;
+    else if (k in el && k !== "list") el[k] = v;
+    else el.setAttribute(k, v);
+  }
+  el.append(...clean(kids));
+  return el;
+}
+export const fill = (el, ...kids) => el.replaceChildren(...clean(kids));
+// Each item becomes its own flex child, so the gap separates them.
+export const meta = (...items) => h("div", { class: "meta" }, clean(items).map((i) => h("span", {}, i)));
+export const pill = (status) => h("span", { class: "pill " + status }, String(status).replaceAll("_", " "));
+export const option = (value, label = value) => h("option", { value }, label);
+
+// ---- per-browser preferences (token, last choices, drafts) ----
+export const prefs = {
+  get(k, d = "") { try { return localStorage.getItem("fleet." + k) ?? d; } catch { return d; } },
+  set(k, v) { try { v == null ? localStorage.removeItem("fleet." + k) : localStorage.setItem("fleet." + k, v); } catch {} },
+};
+
+// ---- API ----
+export class ApiError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+export const session = { me: null, onSignedOut: () => {} };
+
+export async function api(path, { method = "GET", body, params } = {}) {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params || {})) if (v != null && v !== "") qs.append(k, v);
+  const r = await fetch("/api/v1" + path + (qs.size ? "?" + qs : ""), {
+    method,
+    headers: { Authorization: "Bearer " + prefs.get("token"), ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (r.status === 401) { prefs.set("token", null); session.me = null; session.onSignedOut(); throw new ApiError(401, "Signed out"); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new ApiError(r.status, typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail));
+  return data;
+}
+export const can = (scope) => !!session.me?.scopes.includes(scope);
+
+export function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => (t.hidden = true), 3500);
+}
+// Wrap an event handler so a failed request shows its reason instead of failing silently.
+export const guard = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { if (e.status !== 401) toast(e.message); } };
+
+// Destructive buttons ask for a second tap within 4 seconds instead of a dialog.
+export function confirmButton(label, cls, action) {
+  let armed = null;
+  const b = h("button", { class: cls, type: "button" }, label);
+  const disarm = () => { clearTimeout(armed); armed = null; b.textContent = label; b.classList.remove("armed"); };
+  b.onclick = guard(async () => {
+    if (!armed) { b.textContent = "Tap again to confirm"; b.classList.add("armed"); armed = setTimeout(disarm, 4000); return; }
+    disarm();
+    await action();
+  });
+  return b;
+}
+
+// ---- formatting ----
+export const ago = (ts) => {
+  const s = Math.max(0, Date.now() / 1000 - ts);
+  if (s < 60) return "just now";
+  if (s < 3600) return Math.floor(s / 60) + "m ago";
+  if (s < 86400) return Math.floor(s / 3600) + "h ago";
+  return new Date(ts * 1000).toLocaleDateString();
+};
+export const seconds = (s) => (s < 60 ? Math.round(s) + "s" : s < 3600 ? Math.floor(s / 60) + "m " + Math.round(s % 60) + "s" : (s / 3600).toFixed(1) + "h");
+export const dur = (t) => (t.started_at ? seconds((t.finished_at || Date.now() / 1000) - t.started_at) : null);
+export const taskHref = (t) => `#/tasks/${t.id}/${encodeURIComponent(t.node)}`;
+
+// ---- fleet data shared by several views ----
+let nodesCache = { at: 0, list: [] };
+export async function nodes(force) {
+  if (force || Date.now() - nodesCache.at > 8000) nodesCache = { at: Date.now(), list: await api("/nodes") };
+  return nodesCache.list;
+}
+export const forgetNodes = () => { nodesCache.at = 0; };
+export const onlineNodes = async () => (await nodes()).filter((n) => n.online);
+// Agents a person can address with free text (one-tap action tables are excluded).
+export const chatAgents = (node) => (node ? node.agents.filter((a) => a.available && !a.actions) : []);
+
+export async function tasksAcross(node, status, limit = 50) {
+  const targets = node ? [node] : (await onlineNodes()).map((n) => n.name);
+  const lists = await Promise.all(targets.map((n) =>
+    api("/tasks", { params: { node: n, limit, ...(status ? { status } : {}) } }).catch(() => [])));
+  return lists.flat().sort((a, b) => b.created_at - a.created_at);
+}
+
+// ---- polling: tied to the current page, paused while the tab is hidden ----
+const page = { gen: 0, timers: [] };
+export function newPage() { page.gen++; page.timers.forEach(clearTimeout); page.timers = []; return page.gen; }
+export const isCurrent = (gen) => gen === page.gen;
+export function every(ms, fn) {
+  const mine = page.gen;
+  const tick = async () => {
+    if (mine !== page.gen) return;
+    if (!document.hidden) { try { await fn(); } catch {} }
+    if (mine === page.gen) page.timers.push(setTimeout(tick, ms));
+  };
+  page.timers.push(setTimeout(tick, ms));
+}
