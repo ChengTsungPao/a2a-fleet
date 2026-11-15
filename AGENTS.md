@@ -19,18 +19,23 @@ uv run fleet --help
 
 ```
 src/a2a_fleet/
-  app.py config.py models.py auth.py     組裝、設定、資料模型、身分
-  entry/    入口：api/（依領域分檔）、mcp_server、mcp_stdio、cli、cli_setup
-  core/     任務、對話、政策、儲存、記憶、通知
-  net/      節點路由、傳輸、反向通道、探索、配對、狀態檔
-  agents/   agent adapter（一種 harness 一個類別）
-  bots/     聊天機器人：ChatBot 樣板 + 各平台
-  web/      Fleet UI（免 build 的 ES module）
-src/pc_remote/   電腦控制，獨立套件
+  cli/            fleet 指令，程式的進入點（main.py 日常指令、setup.py 安裝與配對）
+  app.py          組裝 ASGI app
+  entry/          入口：api/（依領域分檔）、mcp_server、mcp_stdio
+  conversations/  討論室與直接對話（model、turns、manager）
+  net/            節點路由、傳輸、反向通道、探索、配對
+  core/           任務、子程序、政策、儲存、記憶、通知
+  agents/         agent adapter（一種 harness 一個類別）
+  bots/           聊天機器人：ChatBot 樣板 + 各平台
+  auth.py config.py state.py models.py
+  web/            Fleet UI（免 build 的 ES module）
+src/pc_remote/    電腦控制，獨立套件
 tests/  deploy/  docs/img/  install.ps1  install.sh
 ```
 
-依賴方向：`entry` → `core`、`net` → `config`、`models`、`auth`。要加東西先看 ARCHITECTURE.md 的「擴充點」：多數擴充是「繼承一個類別或註冊一個函式」，不需要改核心。
+依賴方向只有一個：`cli` → `app` → `entry` → `conversations` → `net` → `core` → `agents`、`bots` → `auth`、`config`、`state`、`models`。**`tests/test_architecture.py` 會讀每個 import 檢查這個方向**；它失敗時，不是把依賴改對，就是連同 `ARCHITECTURE.md` 一起更新允許表，不要只改測試。
+
+要加東西先看 ARCHITECTURE.md 的「擴充點」：多數擴充是「繼承一個類別或註冊一個函式」，不需要改核心。功能之間要能獨立運作（見 ARCHITECTURE.md §2.3）：本機之間的使用不可以依賴雲端。
 
 ## 不可以破壞的規則
 
