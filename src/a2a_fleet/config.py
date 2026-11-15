@@ -69,11 +69,12 @@ class MemoryProviderConfig(BaseModel):
     """Resolves mem://<namespace>/<key>. `namespace = "*"` is the fallback."""
 
     namespace: str = "*"
-    kind: str = "file"
+    kind: str = "file"  # "file" | "http" | "memory-hub" | a plugin kind
     root: str | None = None  # kind = "file"
     url: str | None = None  # kind = "http", may contain {namespace} and {key}
     token_env: str | None = None
     max_chars: int = 20000
+    options: dict[str, str] = {}  # provider-specific settings (memory-hub: team_id, user_id)
 
 
 class NotifierConfig(BaseModel):
@@ -180,7 +181,7 @@ def config_path(explicit: str | os.PathLike[str] | None = None) -> Path:
 
 def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     """Read fleet.toml and merge in what pairing has learned (managed.toml)."""
-    from .net import state  # late import: state builds on the models above
+    from . import state  # late import: state builds on the models above
 
     p = config_path(path)
     with open(p, "rb") as f:

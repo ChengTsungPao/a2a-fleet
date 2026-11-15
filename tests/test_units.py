@@ -10,16 +10,17 @@ import pytest
 from conftest import OPERATOR, PY, make_config, wait_done
 from fastapi.testclient import TestClient
 
+from a2a_fleet import state
 from a2a_fleet.agents import REGISTRY, load_adapters, resolve_command
 from a2a_fleet.app import create_app
 from a2a_fleet.auth import Principal, hash_token
 from a2a_fleet.config import AgentConfig, Config, MemoryProviderConfig, NotifierConfig, PeerConfig, TokenConfig, load_config
+from a2a_fleet.conversations import STRATEGIES
 from a2a_fleet.core import memory
-from a2a_fleet.core.conversations import STRATEGIES
 from a2a_fleet.core.policy import PolicyEngine
 from a2a_fleet.entry.mcp_stdio import run as run_bridge
 from a2a_fleet.models import DelegationPacket, Task, TaskStatus
-from a2a_fleet.net import discovery, state
+from a2a_fleet.net import discovery
 
 
 def task_for(agent, **packet):
@@ -88,7 +89,7 @@ def test_a_plugin_adds_an_agent_kind_and_a_turn_strategy(tmp_path, monkeypatch):
     (tmp_path / "my_fleet_plugin.py").write_text('''
 import sys
 from a2a_fleet.agents import AgentAdapter, AgentResult, Invocation, register
-from a2a_fleet.core.conversations import register_strategy
+from a2a_fleet.conversations import register_strategy
 
 @register("shout")
 class Shout(AgentAdapter):
@@ -303,3 +304,40 @@ def test_principal_scopes():
         Principal("o", "operator").require("approve")
     assert Config.model_validate({"node_name": "n"}).remote.features == ["status"]  # safe defaults
     assert NotifierConfig(kind="webhook").events == ["task.finished", "approval.requested"]
+
+
+def test_memory_hub_provider_reads_a_wiki_page(monkeypatch):
+    """mem://<wiki>/<page> against personal-memory-hub's knowledge API (replaced by a recorder here)."""
+    calls = []
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        calls.append((url, json, headers))
+        if url.endswith("/v3/wiki/list"):
+            data = {"items": [{"wiki_id": "wiki-abc", "name": "Jack_Notion"}]}
+        elif json["refs"] == ["comparisons/codegraph-vs-graphify-比較"]:
+            data = {"items": [{"ref": json["refs"][0], "content": "# 比較：codegraph 常駐"}]}
+        else:
+            data = {"items": []}
+        return httpx.Response(200, json={"code": 0, "data": data}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(memory.httpx, "post", fake_post)
+    resolver = memory.MemoryResolver([MemoryProviderConfig(
+        namespace="*", kind="memory-hub", url="http://hub:8424/", options={"team_id": "team-1", "user_id": "usr-1"})])
+    resolver.validate(["mem://Jack_Notion/comparisons/codegraph-vs-graphify-比較"])  # non-ASCII page names are valid
+    assert resolver.resolve("mem://jack_notion/comparisons/codegraph-vs-graphify-比較") == "# 比較：codegraph 常駐"
+    url, body, headers = calls[-1]
+    assert url == "http://hub:8424/v3/wiki/page/read" and body["wiki_id"] == "wiki-abc"
+    assert (body["team_id"], body["user_id"]) == ("team-1", "usr-1")
+    assert headers["Authorization"] == "Bearer local" and headers["x-tdai-service-id"] == "default"
+    assert resolver.resolve("mem://wiki-abc/comparisons/codegraph-vs-graphify-比較").startswith("# 比較")  # by wiki id
+    with pytest.raises(memory.MemoryError_, match="no wiki 'Other'"):
+        resolver.resolve("mem://Other/page")
+    with pytest.raises(memory.MemoryError_, match="memory not found"):
+        resolver.resolve("mem://Jack_Notion/missing-page")
+
+    def refused(url, **kw):
+        return httpx.Response(401, json={"code": 401, "message": "unauthorized"}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(memory.httpx, "post", refused)
+    with pytest.raises(memory.MemoryError_, match="unauthorized"):
+        resolver.resolve("mem://Jack_Notion/x")

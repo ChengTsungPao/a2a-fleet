@@ -14,7 +14,7 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 
 from ..auth import caller
-from ..core.conversations import ConversationManager, ConversationSpec
+from ..conversations import ConversationManager, ConversationSpec
 from ..models import DelegationPacket, Task
 from ..net.fleet import Fleet
 

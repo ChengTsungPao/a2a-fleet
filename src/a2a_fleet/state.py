@@ -15,7 +15,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from ..config import PeerConfig, TokenConfig, toml_str
+from .config import PeerConfig, TokenConfig, toml_str
 
 MANAGED_FILE = "managed.toml"
 ADMIN_TOKEN_FILE = "admin.token"

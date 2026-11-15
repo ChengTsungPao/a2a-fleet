@@ -27,7 +27,8 @@ class TelegramBot(ChatBot):
         return r.json().get("result")
 
     def send(self, text: str, link: str | None, actions: list[Action]) -> None:
-        rows = [[{"text": a.label, "callback_data": a.data} for a in actions]] if actions else []
+        buttons = [{"text": a.label, "callback_data": a.data} for a in actions]
+        rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]  # two per row
         if link:
             rows.append([{"text": "Open", "url": link}])
         self._call("sendMessage", chat_id=self.cfg.chat_id, text=text,
