@@ -16,7 +16,7 @@ import pc_remote
 from . import __version__
 from .auth import Authenticator, AuthMiddleware, caller
 from .config import Config
-from .core.conversations import ConversationManager
+from .conversations import ConversationManager
 from .core.policy import PolicyError
 from .core.service import Conflict, FleetService, NotFound
 from .entry.api import build_public_router, build_router

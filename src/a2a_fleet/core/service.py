@@ -10,16 +10,13 @@ import logging
 import os
 import platform
 import queue
-import signal
-import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
 from .. import __version__
-from ..agents import Invocation, load_adapters
+from ..agents import load_adapters
 from ..auth import Principal
 from ..bots import build_bots, start_polling
 from ..config import Config
@@ -27,6 +24,7 @@ from ..models import TERMINAL, Approval, ApprovalDecision, DelegationPacket, Log
 from .memory import MemoryError_, MemoryResolver
 from .notify import NotificationHub
 from .policy import PolicyEngine, PolicyError
+from .process import CANCELLED, TIMED_OUT, run_process
 from .store import Store
 
 log = logging.getLogger("a2a_fleet.core.service")
@@ -36,6 +34,7 @@ MAX_LOG_CHUNK = 1_000_000
 # agent on Windows would otherwise use the ANSI code page and garble non-ASCII text.
 # These are defaults: the node's own environment or the agent's `env` can override them.
 UTF8_ENV = {"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+STOP_REASONS = {CANCELLED: TaskStatus.CANCELLED, TIMED_OUT: TaskStatus.TIMED_OUT}
 
 
 class NotFound(Exception):
@@ -75,20 +74,6 @@ def whole_characters(data: bytes, at_start_of_file: bool, at_end_of_file: bool) 
             if lead < 0x80:
                 break
     return skipped, data
-
-
-def kill_tree(proc: subprocess.Popen) -> None:
-    """Agents spawn children (node, shells, test runners); kill the whole tree."""
-    if proc.poll() is not None:
-        return
-    try:
-        if sys.platform == "win32":
-            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                           capture_output=True, timeout=15)
-        else:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-    except Exception:
-        proc.kill()
 
 
 class FleetService:
@@ -311,7 +296,12 @@ class FleetService:
         timeout = task.packet.timeout_s or adapter.cfg.timeout_s or self.cfg.default_timeout_s
         try:
             prompt = self.memory.build_prompt(task.packet.instruction, task.packet.memory_ref)
-            stopped, task.exit_code = self._execute(task, adapter.build(task, prompt), out, err, timeout, cancel)
+            inv = adapter.build(task, prompt)
+            env = {**UTF8_ENV, **os.environ, **inv.env, "FLEET_TASK_ID": task.id, "FLEET_NODE": task.node}
+            why, task.exit_code = run_process(inv.argv, inv.stdin, task.workdir, env, out, err, timeout, cancel)
+            stopped = STOP_REASONS[why] if why else None
+            if stopped is TaskStatus.CANCELLED and self._stop.is_set():
+                stopped = TaskStatus.INTERRUPTED  # the node is shutting down; the caller did not cancel
             if stopped is None:
                 result = adapter.parse(out, err, task.exit_code)
                 outcome = TaskStatus.SUCCEEDED if result.ok else TaskStatus.FAILED
@@ -344,38 +334,6 @@ class FleetService:
             self.store.audit("system", "task.started", task.id)
         return task, cancel
 
-    def _execute(self, task: Task, inv: Invocation, out: Path, err: Path, timeout: float,
-                 cancel: threading.Event) -> tuple[TaskStatus | None, int]:
-        """Run the agent process to the end, or stop it on cancel / timeout.
-
-        Returns (why it was stopped, or None if it ended by itself; exit code).
-        Output goes straight to the log files, so it never passes through memory.
-        """
-        own_group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
-                     if sys.platform == "win32" else {"start_new_session": True})  # so the whole tree can be killed
-        with open(out, "wb") as fo, open(err, "wb") as fe:
-            proc = subprocess.Popen(
-                inv.argv, cwd=task.workdir, stdout=fo, stderr=fe,
-                stdin=subprocess.PIPE if inv.stdin is not None else subprocess.DEVNULL,
-                env={**UTF8_ENV, **os.environ, **inv.env, "FLEET_TASK_ID": task.id, "FLEET_NODE": task.node}, **own_group)
-            if inv.stdin is not None:
-                threading.Thread(target=_feed, args=(proc, inv.stdin), daemon=True).start()
-            deadline = time.time() + timeout
-            while True:
-                try:
-                    proc.wait(timeout=0.25)
-                    return None, proc.returncode
-                except subprocess.TimeoutExpired:
-                    if cancel.is_set():
-                        stopped = TaskStatus.INTERRUPTED if self._stop.is_set() else TaskStatus.CANCELLED
-                    elif time.time() > deadline:
-                        stopped = TaskStatus.TIMED_OUT
-                    else:
-                        continue
-                    kill_tree(proc)
-                    proc.wait(timeout=30)
-                    return stopped, proc.returncode
-
     # ---- housekeeping ----
     def sweep(self, now: float | None = None) -> None:
         now = now or time.time()
@@ -393,11 +351,3 @@ class FleetService:
                 self.sweep()
             except Exception:
                 log.exception("sweep failed")
-
-
-def _feed(proc: subprocess.Popen, text: str) -> None:
-    try:
-        proc.stdin.write(text.encode("utf-8"))
-        proc.stdin.close()
-    except OSError:
-        pass  # the agent exited without reading its prompt

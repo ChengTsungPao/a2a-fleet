@@ -6,7 +6,9 @@
 - deciding who may act (an allow-list of sender ids);
 - applying a decision as the principal `<kind>:<notifier name>`, so it is
   attributed in the audit log and the usual approval rules apply;
-- a few text commands (`help`, `pending`, `approve <id>`, `reject <id>`).
+- text commands, one method each (`cmd_<verb>`): approvals (`pending`,
+  `approve <id>`, `reject <id>`) and starting work (`menu`, `do <action>`,
+  `run <agent> <instruction>`, `status <id>`, `agents`).
 
 A platform subclass only says how to talk to that platform:
 
@@ -27,20 +29,22 @@ from __future__ import annotations
 import logging
 import os
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Literal, Mapping
 
 from ..auth import Principal
 from ..config import NotifierConfig
-from ..models import ApprovalDecision, Task, TaskStatus
+from ..models import ApprovalDecision, DelegationPacket, Task, TaskStatus
 
 if TYPE_CHECKING:
     from ..core.service import FleetService
 
 log = logging.getLogger("a2a_fleet.bots")
 
-APPROVE, REJECT = "a", "r"
-HELP = "Commands: pending · approve <task id> · reject <task id> · help"
+APPROVE, REJECT, DO = "a", "r", "do"  # what a button carries back: "<kind>:<argument>"
+MAX_MENU = 12  # buttons in one menu (LINE allows 13 quick replies)
+HELP = ("Commands: menu · do <action> · run <agent> <instruction> · status <task id> · agents · "
+        "pending · approve <task id> · reject <task id>")
 
 
 @dataclass(frozen=True)
@@ -59,6 +63,18 @@ class Incoming:
     text: str | None = None
     press: str | None = None  # the `data` of the pressed Action
     raw: Any = None  # the platform's own event, for reply()
+
+
+@dataclass
+class Reply:
+    """What the bot answers: text, and optionally buttons (sent as a new message)."""
+
+    text: str
+    actions: list[Action] = field(default_factory=list)
+
+
+def _reply(value: "Reply | str") -> Reply:
+    return value if isinstance(value, Reply) else Reply(value)
 
 
 def approval_actions(task_id: str) -> list[Action]:
@@ -116,19 +132,85 @@ class ChatBot:
         buttons = self.cfg.approve and event == "approval.requested" and self.receives is not None
         self.send(text, link, approval_actions(task.id) if buttons else [])
 
-    def dispatch(self, incoming: Incoming) -> str:
-        """Apply one incoming event and return the text to answer with."""
+    def dispatch(self, incoming: Incoming) -> Reply:
+        """Apply one incoming event and return what to answer."""
         if incoming.sender not in self.allowed:
             self.service.store.audit("system", "approval.refused", None, bot=self.name, sender=incoming.sender,
                                      reason="sender is not on this bot's allow-list")
-            return "Not allowed."
+            return Reply("Not allowed.")
         if incoming.press is not None:
-            decision, _, task_id = incoming.press.partition(":")
-            if decision not in (APPROVE, REJECT) or not task_id:
-                return "That button is no longer valid."
-            return self.decide(decision, task_id)
-        return self.command(incoming.text or "")
+            return _reply(self.pressed(incoming.press))
+        return _reply(self.command(incoming.text or ""))
 
+    def pressed(self, data: str) -> Reply | str:
+        """A button came back. `data` is what the Action carried: "<kind>:<argument>"."""
+        kind, _, argument = data.partition(":")
+        if kind in (APPROVE, REJECT) and argument:
+            return self.decide(kind, argument)
+        if kind == DO and argument:
+            agent, _, name = argument.partition(":")
+            return self.start(agent, name)
+        return "That button is no longer valid."
+
+    def command(self, text: str) -> Reply | str:
+        """Typed text. `/verb args...` runs the method `cmd_<verb>`; add a command by adding a method."""
+        words = text.strip().lstrip("/").split()
+        handler = getattr(self, f"cmd_{words[0].lower()}", None) if words else None
+        return handler(words[1:]) if handler else HELP
+
+    # ---- commands ----
+    def cmd_help(self, args: list[str]) -> str:
+        return HELP
+
+    def cmd_pending(self, args: list[str]) -> str:
+        tasks = self.service.list([TaskStatus.PENDING_APPROVAL], limit=10)
+        if not tasks:
+            return "Nothing is waiting for approval."
+        return "\n".join(f"{t.id}  {t.packet.agent} from {t.requester}: {t.packet.instruction[:60]}" for t in tasks)
+
+    def cmd_approve(self, args: list[str]) -> str:
+        return self.decide(APPROVE, args[0]) if len(args) == 1 else "Usage: approve <task id>"
+
+    def cmd_reject(self, args: list[str]) -> str:
+        return self.decide(REJECT, args[0]) if len(args) == 1 else "Usage: reject <task id>"
+
+    def cmd_agents(self, args: list[str]) -> str:
+        lines = [f"{name} ({a.cfg.kind})" + ("" if a.available() else ", not installed")
+                 + (": " + ", ".join(sorted(a.cfg.actions)) if a.cfg.actions else "")
+                 for name, a in self.service.adapters.items()]
+        return "\n".join(lines) or "No agents are configured on this node."
+
+    def cmd_menu(self, args: list[str]) -> Reply | str:
+        """One button per whitelisted action on this node."""
+        actions = [Action(name, f"{DO}:{agent}:{name}") for agent, a in self.service.adapters.items()
+                   for name in sorted(a.cfg.actions)]
+        if not actions:
+            return "No one-tap actions are configured on this node (see [agents.<name>.actions])."
+        return Reply(f"Actions on {self.service.cfg.node_name}", actions[:MAX_MENU])
+
+    def cmd_do(self, args: list[str]) -> str:
+        """`do <action>`: run a whitelisted action by name."""
+        if len(args) != 1:
+            return "Usage: do <action>"
+        owner = next((agent for agent, a in self.service.adapters.items() if args[0] in a.cfg.actions), None)
+        return self.start(owner, args[0]) if owner else f"No action named '{args[0]}'. Try: menu"
+
+    def cmd_run(self, args: list[str]) -> str:
+        """`run <agent> <instruction...>`: delegate work to an agent on this node."""
+        if len(args) < 2:
+            return "Usage: run <agent> <what it should do>"
+        return self.start(args[0], " ".join(args[1:]))
+
+    def cmd_status(self, args: list[str]) -> str:
+        if len(args) != 1:
+            return "Usage: status <task id>"
+        try:
+            t = self.service.get(args[0])
+        except Exception as e:
+            return str(e)[:180]
+        return f"{t.id}: {t.status.value}" + (f"\n\n{(t.summary or t.error or '')[:1500]}" if t.summary or t.error else "")
+
+    # ---- actions shared by buttons and commands ----
     def decide(self, decision: str, task_id: str) -> str:
         try:
             self.service.decide(task_id, ApprovalDecision(
@@ -137,22 +219,31 @@ class ChatBot:
             return str(e)[:180]
         return "Approved." if decision == APPROVE else "Rejected."
 
-    def command(self, text: str) -> str:
-        words = text.strip().lstrip("/").split()
-        verb = words[0].lower() if words else "help"
-        if verb in ("approve", "reject") and len(words) == 2:
-            return self.decide(APPROVE if verb == "approve" else REJECT, words[1])
-        if verb == "pending":
-            tasks = self.service.list([TaskStatus.PENDING_APPROVAL], limit=10)
-            if not tasks:
-                return "Nothing is waiting for approval."
-            return "\n".join(f"{t.id}  {t.packet.agent} from {t.requester}: {t.packet.instruction[:60]}" for t in tasks)
-        return HELP
+    def start(self, agent: str, instruction: str) -> str:
+        """Start a task on this node as this bot, and ask to be told when it ends.
+
+        It goes through the same policy as any other request. A task that needs
+        approval must be approved somewhere else: the bot asked for it, so the
+        bot cannot also approve it.
+        """
+        try:
+            task = self.service.submit(
+                DelegationPacket(agent=agent, instruction=instruction, callback=[self.name]), self.principal)
+        except Exception as e:  # unknown agent, directory not allowed, bad action name
+            return str(e)[:180]
+        if task.status is TaskStatus.PENDING_APPROVAL:
+            return f"{task.id} needs approval (rule '{task.policy_rule}'). Approve it in the web UI or the CLI."
+        if task.status is TaskStatus.REJECTED:
+            return f"Refused by policy rule '{task.policy_rule}'."
+        return f"Started {task.id}. I will message you when it finishes."
 
     def handle(self, incoming: Incoming) -> None:
-        text = self.dispatch(incoming)
+        reply = self.dispatch(incoming)
         try:
-            self.reply(incoming, text)
+            if reply.actions:  # a menu is a new message with buttons, not an answer to the old one
+                self.send(reply.text, None, reply.actions)
+            else:
+                self.reply(incoming, reply.text)
         except Exception as e:
             log.warning("%s bot %s could not reply: %s", self.kind, self.name, e)
 

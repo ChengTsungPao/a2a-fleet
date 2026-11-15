@@ -15,7 +15,8 @@ import httpx
 
 from ..config import MemoryProviderConfig
 
-_REF_RE = re.compile(r"^mem://([A-Za-z0-9._-]+)/([A-Za-z0-9._/-]+)$")
+# namespace/key: letters and digits of any script (wiki pages have CJK titles), plus . _ - and / in the key
+_REF_RE = re.compile(r"^mem://([\w.-]+)/([\w./-]+)$")
 
 Provider = Callable[[MemoryProviderConfig, str, str], str]
 PROVIDERS: dict[str, Provider] = {}
@@ -56,6 +57,38 @@ def _http_provider(cfg: MemoryProviderConfig, namespace: str, key: str) -> str:
     r = httpx.get(cfg.url.format(namespace=namespace, key=key), headers=headers, timeout=20)
     r.raise_for_status()
     return r.text
+
+
+@register_provider("memory-hub")
+def _memory_hub_provider(cfg: MemoryProviderConfig, namespace: str, key: str) -> str:
+    """A wiki page from personal-memory-hub: mem://<wiki name or id>/<page id>.
+
+    Talks to the hub's knowledge service (default http://127.0.0.1:8424), the
+    same API its own MCP server uses. `options` carries the hub identity:
+    team_id, user_id, and optionally service_id.
+    """
+    base = (cfg.url or "http://127.0.0.1:8424").rstrip("/")
+    opts = cfg.options
+    headers = {"Authorization": f"Bearer {os.environ.get(cfg.token_env or '', '') or 'local'}",
+               "x-tdai-service-id": opts.get("service_id", "default")}
+    who = {"team_id": opts.get("team_id", "default"), "user_id": opts.get("user_id", "default")}
+
+    def call(route: str, body: dict) -> dict:
+        r = httpx.post(base + route, json={**who, **body}, headers=headers, timeout=20)
+        payload = r.json() if r.content else {}
+        if r.status_code >= 400 or payload.get("code") != 0:
+            raise MemoryError_(f"memory hub {route}: {payload.get('message') or r.status_code}")
+        return payload.get("data") or {}
+
+    wikis = call("/v3/wiki/list", {"limit": 100}).get("items", [])
+    wiki = next((w for w in wikis if namespace in (w.get("wiki_id"), w.get("name"))), None) or next(
+        (w for w in wikis if str(w.get("name", "")).lower() == namespace.lower()), None)
+    if wiki is None:
+        raise MemoryError_(f"memory hub has no wiki '{namespace}' (available: {[w.get('name') for w in wikis]})")
+    pages = call("/v3/wiki/page/read", {"wiki_id": wiki["wiki_id"], "refs": [key]}).get("items", [])
+    if not pages or not pages[0].get("content"):
+        raise MemoryError_(f"memory not found: {namespace}/{key}")
+    return pages[0]["content"]
 
 
 class MemoryResolver:
