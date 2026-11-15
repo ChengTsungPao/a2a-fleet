@@ -328,6 +328,7 @@ class ConversationManager:
             self._end(self.get(conv_id), "failed", f"{type(e).__name__}: {e}")
 
     async def _turn(self, conv: Conversation) -> None:
+        """One participant speaks: start its task, follow it, add the reply to the transcript."""
         p = STRATEGIES[conv.strategy](conv)
         caller = Principal(conv.requester, conv.requester_role)
         delivered = len(conv.messages)
@@ -337,46 +338,62 @@ class ConversationManager:
             idempotency_key=f"{conv.id}:{conv.turn}:{conv.attempt}",
             labels={**conv.labels, "conversation": conv.id, "participant": p.name})
 
-        # Submit; if the participant's node is unreachable, wait for it instead of failing.
-        deadline, delay = time.time() + self.fleet.cfg.conversation_node_wait_s, 2.0
-        while True:
-            try:
-                task = await self.fleet.submit(packet, caller)
-                break
-            except PeerError as e:
-                if e.status != 502 or time.time() > deadline:
-                    return self._end(conv, "failed", f"{p.name}: {e.detail}")
-                conv.current = {"participant": p.name, "node": p.node, "state": "waiting_for_node",
-                                "detail": e.detail}
-                self._save(conv)
-                await asyncio.sleep(delay)
-                delay = min(delay * 2, 60)
-                if self.get(conv.id).status != ACTIVE:
-                    return
+        task = await self._submit_when_reachable(conv, p, packet, caller)
+        if task is None:
+            return
         node = task["node"]
         if p.node == "auto":
             p.node = node  # stay on the chosen machine so the agent session can be resumed
         conv.current = {"participant": p.name, "node": node, "task_id": task["id"], "state": task["status"]}
         self._save(conv)
 
+        task = await self._follow(conv.id, task, node, caller)
+        if task is None:
+            return
+        self._record(self.get(conv.id), p, task, node, delivered)  # reload: a human may have posted meanwhile
+
+    async def _submit_when_reachable(self, conv: Conversation, p: Participant, packet: DelegationPacket,
+                                     caller: Principal) -> dict[str, Any] | None:
+        """Start the turn's task. A node that is offline is waited for, not treated as failure.
+        Returns None when the conversation ended while waiting."""
+        deadline, delay = time.time() + self.fleet.cfg.conversation_node_wait_s, 2.0
+        while True:
+            try:
+                return await self.fleet.submit(packet, caller)
+            except PeerError as e:
+                if e.status != 502 or time.time() > deadline:
+                    self._end(conv, "failed", f"{p.name}: {e.detail}")
+                    return None
+                conv.current = {"participant": p.name, "node": p.node, "state": "waiting_for_node", "detail": e.detail}
+                self._save(conv)
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 60)
+                if self.get(conv.id).status != ACTIVE:
+                    return None
+
+    async def _follow(self, conv_id: str, task: dict[str, Any], node: str, caller: Principal) -> dict[str, Any] | None:
+        """Poll the task to its end, mirroring its state into the conversation.
+        Returns None (after cancelling the task) when a human stopped the conversation."""
         while TaskStatus(task["status"]) not in TERMINAL:
             await asyncio.sleep(self.poll_interval)
-            latest = self.get(conv.id)
-            if latest.status != ACTIVE:  # stopped by a human: do not leave the agent running
+            conv = self.get(conv_id)
+            if conv.status != ACTIVE:
                 try:
-                    await self.fleet.cancel(task["id"], node, caller)
+                    await self.fleet.cancel(task["id"], node, caller)  # do not leave the agent running
                 except Exception:
                     pass
-                return
+                return None
             try:
                 task = await self.fleet.get(task["id"], node, caller)
             except PeerError:
                 continue  # transient; the task keeps running on its node
-            if latest.current and latest.current.get("state") != task["status"]:
-                latest.current["state"] = task["status"]
-                self._save(latest)
+            if conv.current and conv.current.get("state") != task["status"]:
+                conv.current["state"] = task["status"]
+                self._save(conv)
+        return task
 
-        conv = self.get(conv.id)  # pick up human messages posted during the turn
+    def _record(self, conv: Conversation, p: Participant, task: dict[str, Any], node: str, delivered: int) -> None:
+        """Turn a finished task into the participant's message, or end the conversation."""
         if conv.status != ACTIVE:
             return
         if task["status"] == TaskStatus.INTERRUPTED.value and conv.attempt < MAX_RETRIES:
@@ -389,9 +406,9 @@ class ConversationManager:
         text = (task.get("summary") or "").strip()
         me = next(x for x in conv.participants if x.name == p.name)
         me.session_id, me.node = task.get("session_id") or me.session_id, p.node
+        me.seen = delivered
         conv.messages.append(Message(seq=len(conv.messages) + 1, ts=time.time(), author=p.name,
                                      text=text, task_id=task["id"], node=node))
-        me.seen = delivered
         conv.turn += 1
         conv.current = None
         self._save(conv)

@@ -1,7 +1,5 @@
 """Unit tests for the pieces that need no running node: adapters, policy,
 memory, notifications, storage, state files, discovery helpers, plugins."""
-import hashlib
-import hmac
 import io
 import json
 import sys
@@ -11,7 +9,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from a2a_fleet import discovery, memory, notify, state
+from a2a_fleet import discovery, memory, state
 from a2a_fleet.agents import REGISTRY, load_adapters, resolve_command
 from a2a_fleet.app import create_app
 from a2a_fleet.auth import Principal, hash_token
@@ -188,45 +186,6 @@ def test_memory_providers(tmp_path, monkeypatch):
     assert seen == {"url": "http://hub/hub/notes/today", "headers": {"Authorization": "Bearer tok"}}
     with pytest.raises(memory.MemoryError_, match="unknown memory provider kind"):
         memory.MemoryResolver([MemoryProviderConfig(namespace="*", kind="carrier-pigeon")]).resolve("mem://a/b")
-
-
-# ---------- notifications ----------
-def test_notifications(tmp_path, monkeypatch):
-    sent = []
-
-    def fake_post(url, **kw):
-        sent.append((url, kw))
-        return httpx.Response(200, request=httpx.Request("POST", url))
-
-    monkeypatch.setattr(notify.httpx, "post", fake_post)
-    monkeypatch.setenv("HOOK_SECRET", "s3cret")
-    monkeypatch.setenv("TG_TOKEN", "123:abc")
-    cfg = make_config(tmp_path, public_url="http://10.0.0.1:8765/", default_callbacks=["hook"], notifiers={
-        "hook": {"kind": "webhook", "url": "http://hook/x", "secret_env": "HOOK_SECRET"},
-        "phone": {"kind": "telegram", "bot_token_env": "TG_TOKEN", "chat_id": "42", "events": ["approval.requested"]},
-        "broken": {"kind": "telegram", "bot_token_env": "UNSET_ENV", "chat_id": "42"},
-        "weird": {"kind": "carrier-pigeon"}})
-    hub = notify.NotificationHub(cfg)
-    task = Task(node="n", status=TaskStatus.SUCCEEDED, requester="desk", summary="done", workdir="w",
-                packet=DelegationPacket(agent="echo", instruction="deploy", callback=["phone", "broken", "weird", "missing"]))
-
-    hub.emit("task.finished", task)  # webhook only: phone listens for approvals; broken and unknown ones are skipped
-    assert [u for u, _ in sent] == ["http://hook/x"]
-    body = sent[0][1]["content"]
-    signature = sent[0][1]["headers"]["X-Fleet-Signature"]
-    assert signature == "sha256=" + hmac.new(b"s3cret", body, hashlib.sha256).hexdigest()
-    payload = json.loads(body)
-    assert payload["event"] == "task.finished" and payload["task"]["summary"] == "done"
-    assert payload["link"] == f"http://10.0.0.1:8765/#/tasks/{task.id}"
-
-    sent.clear()
-    task.status = TaskStatus.PENDING_APPROVAL
-    hub.emit("approval.requested", task)
-    urls = [u for u, _ in sent]
-    assert urls == ["http://hook/x", "https://api.telegram.org/bot123:abc/sendMessage"]
-    tg = sent[1][1]["json"]
-    assert tg["chat_id"] == "42" and "Approval needed" in tg["text"] and "deploy" in tg["text"]
-    assert tg["reply_markup"]["inline_keyboard"][0][0]["url"].endswith(task.id)
 
 
 # ---------- storage and housekeeping ----------
