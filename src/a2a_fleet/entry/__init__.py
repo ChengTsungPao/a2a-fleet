@@ -1,4 +1,5 @@
-"""Ways in: REST, MCP (HTTP and the stdio bridge) and the command line.
+"""Ways into a running node: REST (api/), MCP tools, and the stdio bridge.
 
-Nothing here holds business logic; every entry point calls into core/ and net/.
+Nothing here holds business logic; every entry point calls into conversations/,
+net/ and core/. The command line is in cli/.
 """

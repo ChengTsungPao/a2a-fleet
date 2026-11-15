@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.scripts]
-fleet = "a2a_fleet.entry.cli:main"
+fleet = "a2a_fleet.cli.main:main"
 pc-remote = "pc_remote.standalone:main"
 
 [dependency-groups]

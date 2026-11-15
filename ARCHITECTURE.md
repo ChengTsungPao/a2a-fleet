@@ -86,11 +86,11 @@ flowchart TB
 
 | 區塊 | 一句話 | 主要程式 |
 |---|---|---|
-| 入口 | 人與 harness 從哪裡進來。四種入口共用同一套核心，不含業務邏輯 | `entry/`、`web/` |
-| 溝通 | agent 之間做什麼：派一件事、直接對話、多方討論 | `core/service.py`、`core/conversations.py` |
+| 入口 | 人與 harness 從哪裡進來。四種入口共用同一套核心，不含業務邏輯 | `entry/`、`cli/`、`web/` |
+| 溝通 | agent 之間做什麼：派一件事、直接對話、多方討論 | `core/service.py`、`conversations/` |
 | 治理 | 每個請求都要過的關卡，以及事後可查的紀錄 | `auth.py`、`core/policy.py`、`core/store.py`、`bots/` |
 | 執行 | 在哪台跑、用哪個 agent、帶什麼上下文、用了多少 | `net/fleet.py`、`agents/`、`core/memory.py` |
-| 連線 | 機器怎麼加入、怎麼找到彼此、怎麼互通 | `net/`、`entry/cli_setup.py` |
+| 連線 | 機器怎麼加入、怎麼找到彼此、怎麼互通 | `net/`、`cli/setup.py` |
 | 電腦控制 | 用手機或另一台電腦操作這台電腦；獨立套件 | `pc_remote/` |
 | 雲端 | 之後加入的 AWS hub；現在只有映像檔與設定範例 | `deploy/` |
 
@@ -176,8 +176,23 @@ flowchart TB
 三個貫穿全體的設計決定：
 
 1. **入口不含邏輯**。MCP、REST、CLI、UI 都只是轉接，所以新增入口（原生 App、語音）不用動核心。
-2. **對話建立在任務之上**。Rooms 和 direct line 的每一輪都是一個任務，治理只需要做一次。
+2. **對話建立在任務之上**。Rooms 和 direct line 的每一輪都是一個任務，治理只需要做一次。聊天機器人派的工作也是任務。
 3. **節點都是同一份程式**，而且**設定檔歸使用者、狀態檔歸程式**：`fleet.toml` 永遠不會被程式改寫，配對學到的東西寫在旁邊的 `managed.toml`。
+
+### 2.3 功能之間的獨立性
+
+每一塊功能都可以在沒有上層功能的情況下運作。這是刻意的：本機之間的使用不該依賴雲端，電腦控制不該依賴 fleet。
+
+| 你只想要 | 需要的部分 | 不需要 |
+|---|---|---|
+| 一台電腦上派工給自己的 agent、有審批與稽核 | `core` | 其他節點、配對、ZeroTier、雲端 |
+| 自己的幾台電腦互相派工與對話 | `core` + `net`（ZeroTier 內網的 HTTP peer） | 雲端 hub、反向通道、聊天機器人 |
+| 多個 agent 的討論室 | 上面再加 `conversations` | 雲端 |
+| 手機或另一台電腦操作這台電腦 | `pc_remote`（可單獨執行 `pc-remote serve`） | 整個 fleet |
+| 聊天軟體通知與審批 | `core` + `bots`（Telegram 不需要公開網址） | 其他節點、雲端 |
+| 從外面連回家、跨 NAT | 再加一台 hub 與 `uplinks` | 只有這裡才需要雲端 |
+
+對應到設定檔：沒有 `[[peers]]` 就是單機；沒有 `[[uplinks]]` 就不碰雲端；`[remote] enabled = false` 就沒有電腦控制；沒有 `[notifiers.*]` 就沒有聊天機器人。每一項都是「不設定就不存在」，而不是「要另外關掉」。
 
 ## 3. 主要流程
 
@@ -272,41 +287,58 @@ sequenceDiagram
 
 ### 4.1 模組
 
-程式依功能地圖分成三個子套件，加上兩個外掛套件：
+程式依功能地圖分層，每一層只能匯入它下面的層：
 
 ```
 src/a2a_fleet/
+  cli/              程式的進入點（fleet 指令）；唯一可以組裝全部的地方
+    main.py           日常指令：serve、run、ask、ls、log、approve…
+    setup.py          加入 fleet：setup、discover、pair、connect、autostart
   app.py            組裝 ASGI app
-  config.py         fleet.toml 的 schema、fleet init 範本、載入時合併 managed.toml
-  models.py         DelegationPacket、Task、TaskStatus、LogChunk、AuditEvent
-  auth.py           token → Principal（角色、scope）；token 可在執行中新增與撤銷
   entry/            ① 入口：不含業務邏輯
-    api/            REST，依領域分檔：tasks、conversations、pairing、link、public
-    mcp_server.py   MCP 工具
-    mcp_stdio.py    stdio ↔ HTTP 橋接
-    cli.py          fleet 指令（節點管理與 REST client）
-    cli_setup.py    加入 fleet 的指令：setup、discover、pair、connect、autostart
-  core/             ②③④ 一個節點做的事
-    service.py      任務：提交、審批、取消、佇列；_claim → _execute → 記錄結果
-    conversations.py  rooms 與 direct line：回合策略、prompt、續跑、等待離線節點
-    policy.py       硬限制與政策規則
-    store.py        SQLite：任務、對話、雜湊鏈稽核、用量彙總
-    memory.py       memory_ref 解析與 provider 註冊表
-    notify.py       推播：交給 bot 或 webhook
-  net/              ⑤ 節點怎麼找到彼此、怎麼互通
-    fleet.py        多節點路由、auto 派工；peer 可在執行中新增與移除
-    transports.py   PeerTransport 介面與 http 實作
-    link.py         mailbox transport（hub 端）與 LinkClient（地端主動連出）
-    discovery.py    找出 ZeroTier 介面與子網，逐一詢問 /pair/hello
-    pairing.py      配對碼視窗、claim / join、撤銷、為本機 harness 發 token
-    state.py        程式管理的狀態檔：managed.toml、admin.token
+    api/              REST，依領域分檔：tasks、conversations、pairing、link、public
+    mcp_server.py     MCP 工具
+    mcp_stdio.py      stdio ↔ HTTP 橋接
+  conversations/    ② 溝通：討論室與直接對話（建立在 net 與 core 之上）
+    model.py          對話是什麼：參與者、訊息、紀錄
+    turns.py          誰先講（策略）、對每個參與者說什麼（prompt）
+    manager.py        協調器：開始、插話、ask、停止、回合迴圈
+  net/              ⑤ 連線：節點怎麼找到彼此、怎麼互通（建立在 core 之上）
+    fleet.py          多節點路由、auto 派工；peer 可在執行中新增與移除
+    transports.py     PeerTransport 介面與 http 實作
+    link.py           mailbox transport（hub 端）與 LinkClient（地端主動連出）
+    discovery.py      找出 ZeroTier 介面與子網，逐一詢問 /pair/hello
+    pairing.py        配對碼視窗、claim / join、撤銷、為本機 harness 發 token
+  core/             ③④ 一個節點自己做的事；完全不知道有其他節點
+    service.py        任務：提交、審批、取消、佇列、狀態轉換
+    process.py        子程序：啟動、餵 prompt、砍掉整個程序樹
+    policy.py         硬限制與政策規則
+    store.py          SQLite：任務、對話、雜湊鏈稽核、用量彙總
+    memory.py         memory_ref 解析與 provider 註冊表
+    notify.py         推播：交給 bot 或 webhook
   agents/           agent adapter：claude、codex、antigravity、command、action
   bots/             聊天機器人：ChatBot 樣板 + telegram、line、slack、discord
+  auth.py           token → Principal（角色、scope）
+  config.py         fleet.toml 的 schema 與範本；載入時合併 managed.toml
+  state.py          程式管理的狀態檔：managed.toml、admin.token
+  models.py         DelegationPacket、Task、TaskStatus、LogChunk、AuditEvent
   web/              Fleet UI
 src/pc_remote/      ⑥ 電腦控制（獨立套件，不匯入 a2a_fleet）
 ```
 
-依賴方向只有一個：`entry` → `core`、`net` → `config`、`models`、`auth`。`core` 與 `net` 之間，`net.fleet` 呼叫 `core.service`，`core.conversations` 透過 `net.fleet` 派工；`agents/`、`bots/` 只被 `core` 使用。要找某個功能，先看功能地圖的區塊，再進對應的子套件。
+```mermaid
+flowchart TB
+  CLI["cli/"] --> APP["app.py"]
+  APP --> ENTRY["entry/"]
+  ENTRY --> CONV["conversations/"]
+  CONV --> NET["net/"]
+  NET --> CORE["core/"]
+  CORE --> PLUG["agents/ · bots/"]
+  PLUG --> BASE["auth · config · state · models"]
+  APP -.-> PCR["pc_remote（獨立）"]
+```
+
+這個方向由 `tests/test_architecture.py` 把關：它讀每個檔案的 import，對照允許的依賴表，有人加了反向依賴 CI 就會失敗。要找某個功能，先看功能地圖的區塊，再進對應的資料夾。
 
 ### 4.2 派工封包
 
@@ -453,7 +485,7 @@ stateDiagram-v2
 | 把事件變成訊息，審批請求加上 Approve / Reject | `send(text, link, actions)`：送出一則訊息 |
 | 白名單：只有 `allow`（預設是 `chat_id`）裡的人能決定 | `reply(incoming, text)`：回覆一次按壓或指令 |
 | 以 `<平台>:<notifier 名稱>` 的身分做決定並寫入稽核 | 輪詢型：`fetch()` 回傳新事件 |
-| 文字指令：`pending`、`approve <id>`、`reject <id>`、`help` | Webhook 型：`verify()` 驗簽章、`parse()` 解析事件 |
+| 文字指令，一個指令一個方法（`cmd_<動詞>`）：審批（`pending`、`approve`、`reject`）與派工（`menu`、`do`、`run`、`status`、`agents`） | Webhook 型：`verify()` 驗簽章、`parse()` 解析事件 |
 | 輪詢迴圈、webhook 進入點（`/bots/<name>/webhook`） | |
 
 ```mermaid
@@ -488,6 +520,18 @@ class MyBot(ChatBot):
     def parse(self, headers, body): ...       # 回傳 [Incoming(sender=..., press=... 或 text=...)]
     def reply(self, incoming, text): ...      # 回覆
 ```
+
+### 4.9 記憶參照的來源
+
+`memory_ref`（`mem://<namespace>/<key>`）由執行節點解析，派工的人只傳參照。格式錯誤或沒有對應來源時在提交當下就回 `422`。
+
+| `kind` | 參照的意思 | 設定 |
+|---|---|---|
+| `file` | `<root>/<namespace>/<key>`（可省略 `.md`、`.txt`） | `root` |
+| `http` | `GET <url>`，`{namespace}` 與 `{key}` 會被代入 | `url`、`token_env` |
+| `memory-hub` | personal-memory-hub 的 wiki 頁面：`mem://<wiki 名稱或 id>/<頁面 id>` | `url`（預設 `http://127.0.0.1:8424`）、`options.team_id`、`options.user_id` |
+
+`memory-hub` 來源呼叫的是該專案知識服務的 API（列出 wiki、讀頁面），與它自己的 MCP server 用的是同一組。頁面名稱可以是中文。
 
 ## 5. 治理與安全模型
 
@@ -567,6 +611,8 @@ class MyBot(ChatBot):
 原始構想的「凍結 → 地端執行 → resume」不需要另一套機制：一個 room 裡放一個雲端參與者與一個地端參與者，就是 ping-pong 交接。狀態每一步都存在 hub 的資料庫，沒有程序需要一直開著；地端離線時協調器會等待並重試；地端回來後從斷點繼續。
 
 目前沒有做的是「單一任務執行到一半暫停、等外部結果再繼續」的 `WAITING_FOR_EDGE` 狀態。
+
+這條路有測試：`tests/test_handoff.py` 跑「雲端先做 → 地端離線時等待 → 地端回來後執行 → 雲端用地端的結果完成」，以及地端始終沒回來時在設定的等待時間後放棄。
 
 ### 7.4 AWS 分階段部署
 
@@ -790,7 +836,8 @@ PC Remote（/remote/）：Status／Controls／Clipboard／Files／Screen
 | 想加什麼 | 怎麼加 | 設定 |
 |---|---|---|
 | 新的 agent / harness 當回答方 | 繼承 `AgentAdapter`，`@register("kind")`；或直接用 `command` 種類 | `[agents.<name>] kind = "..."` |
-| 新的 harness 當發話方 | 接 MCP；在 `entry/cli_setup.py` 的 `harness_commands` 加一行就能用 `fleet connect` | — |
+| 新的 harness 當發話方 | 接 MCP；在 `cli/setup.py` 的 `harness_commands` 加一行就能用 `fleet connect` | — |
+| 新的聊天指令 | 在 `ChatBot`（或某個平台的子類別）加一個 `cmd_<動詞>` 方法 | — |
 | 新的記憶庫 | `@register_provider("kind")` | `[[memory]] kind = "..."` |
 | 新的聊天平台（WhatsApp、Teams…） | 繼承 `ChatBot`，`@register_bot("kind")`，實作 send 與收事件的方法 | `[notifiers.<name>] kind = "..."` |
 | 新的單向通知管道 | `@register_notifier("kind")` | `[notifiers.<name>] kind = "..."` |

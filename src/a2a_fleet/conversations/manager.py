@@ -1,172 +1,30 @@
-"""Conversations: several agents, possibly on different machines and different
-harnesses (Claude Code, Codex, a local model), talking to each other.
-
-A conversation is a list of participants and a transcript. The orchestrator
-on the hosting node gives each participant its turn by starting an ordinary
-task on that participant's node, so every turn passes the same policy,
-approval and audit path as any other delegation. Each participant keeps its
-own agent session and is sent only the messages it has not seen.
-
-Two shapes share this machinery:
-
-- a *room*: two or more agents take turns towards a goal;
-- a *direct line*: one remote agent answers messages from an outside speaker,
-  which is how an interactive harness (Claude Code, Codex, Antigravity, ...)
-  in one terminal talks to a harness on another machine (`ask`).
-
-State lives in SQLite after every step, and each turn carries an idempotency
-key, so a restarted node resumes a conversation without repeating a turn and
-a participant whose node is offline is simply waited for. That is the
-"suspend, run on the edge, resume" hand-off, without holding a process open.
-"""
+"""The orchestrator: starts conversations, takes messages, and runs the turn loop."""
 from __future__ import annotations
 
 import asyncio
 import logging
 import time
-import uuid
-from typing import Any, Callable
-
-from pydantic import BaseModel, Field, model_validator
+from typing import Any
 
 from ..auth import Principal
+from ..core.service import Conflict, NotFound
 from ..models import TERMINAL, DelegationPacket, TaskStatus
 from ..net.fleet import Fleet
 from ..net.transports import PeerError
-from .service import Conflict, NotFound
+from .model import (
+    ACTIVE,
+    DIRECT,
+    MAX_RETRIES,
+    OUTSIDE_SPEAKERS,
+    Conversation,
+    ConversationSpec,
+    Message,
+    Participant,
+    is_outside,
+)
+from .turns import STRATEGIES, build_prompt
 
-log = logging.getLogger("a2a_fleet.core.conversations")
-
-ACTIVE = "running"
-MAX_TRANSCRIPT = 40  # messages replayed to a participant without a session
-MAX_RETRIES = 3  # times a turn is re-run after its node restarted mid-turn
-ROOM, DIRECT = "room", "direct"
-# Speakers who are not participants: a person in the UI, or an interactive harness.
-OUTSIDE_SPEAKERS = ("human", "agent")
-
-
-def is_outside(author: str) -> bool:
-    return author.split(":", 1)[0] in OUTSIDE_SPEAKERS and ":" in author
-
-
-class ParticipantSpec(BaseModel):
-    name: str = Field(..., min_length=1, max_length=40, pattern=r"^[\w .-]+$")
-    node: str | None = Field(None, description='Node name, "auto", or omit for the hosting node.')
-    agent: str = "claude"
-    role: str = Field("", max_length=2000, description="What this participant is responsible for.")
-    workdir: str | None = None
-    requires: list[str] = []
-
-
-class Participant(ParticipantSpec):
-    session_id: str | None = None
-    seen: int = 0  # transcript length when this participant last took a turn
-
-
-class Message(BaseModel):
-    seq: int
-    ts: float
-    author: str  # participant name, or "human:<token>" / "agent:<token>" for an outside speaker
-    text: str
-    task_id: str | None = None
-    node: str | None = None
-
-
-class ConversationSpec(BaseModel):
-    topic: str = Field(..., min_length=1, max_length=20_000)
-    participants: list[ParticipantSpec] = Field(..., min_length=2, max_length=8)
-    max_turns: int = Field(6, ge=1, le=100)
-    strategy: str = "round_robin"
-    stop_token: str = "[[DONE]]"
-    turn_timeout_s: int | None = Field(None, ge=1, le=24 * 3600)
-    labels: dict[str, str] = {}
-
-    @model_validator(mode="after")
-    def _check(self) -> "ConversationSpec":
-        names = [p.name for p in self.participants]
-        if len(set(names)) != len(names):
-            raise ValueError("participant names must be unique")
-        if self.strategy not in STRATEGIES:
-            raise ValueError(f"unknown strategy '{self.strategy}' (known: {sorted(STRATEGIES)})")
-        return self
-
-
-class Conversation(BaseModel):
-    id: str = Field(default_factory=lambda: "c_" + uuid.uuid4().hex[:12])
-    host_node: str
-    kind: str = ROOM  # room | direct
-    status: str = ACTIVE  # running | completed | stopped | failed
-    reason: str | None = None  # why it ended
-    topic: str
-    participants: list[Participant]
-    max_turns: int
-    strategy: str
-    stop_token: str
-    turn_timeout_s: int | None = None
-    labels: dict[str, str] = {}
-    turn: int = 0
-    attempt: int = 0  # bumped when a failed conversation is re-opened, so the turn is retried
-    messages: list[Message] = []
-    current: dict[str, Any] | None = None  # the turn in flight: participant, node, task_id, state
-    requester: str
-    requester_role: str
-    created_at: float = Field(default_factory=time.time)
-    finished_at: float | None = None
-
-    def brief(self, since_seq: int = 0) -> dict[str, Any]:
-        return {"conversation_id": self.id, "kind": self.kind, "status": self.status, "reason": self.reason,
-                "turn": self.turn, "max_turns": self.max_turns, "current": self.current,
-                "messages": [{"seq": m.seq, "author": m.author, "text": m.text}
-                             for m in self.messages if m.seq > since_seq]}
-
-
-# ---- turn strategies: who speaks next ----
-Strategy = Callable[[Conversation], Participant]
-STRATEGIES: dict[str, Strategy] = {}
-
-
-def register_strategy(name: str) -> Callable[[Strategy], Strategy]:
-    def deco(fn: Strategy) -> Strategy:
-        STRATEGIES[name] = fn
-        return fn
-    return deco
-
-
-@register_strategy("round_robin")
-def _round_robin(conv: Conversation) -> Participant:
-    return conv.participants[conv.turn % len(conv.participants)]
-
-
-def build_prompt(conv: Conversation, p: Participant) -> str:
-    def render(msgs: list[Message]) -> str:
-        return "\n\n".join(f"[{m.author}]\n{m.text}" for m in msgs)
-
-    if p.session_id:  # the agent remembers; send only what is new to it
-        fresh = [m for m in conv.messages[p.seen:] if m.author != p.name]
-        return ("New messages in the conversation since your last turn:\n\n"
-                f"{render(fresh) or '(none)'}\n\nReply with your next message as \"{p.name}\".")
-    if conv.kind == DIRECT:
-        return (
-            f"You are \"{p.name}\" ({p.agent}), working on the machine \"{p.node or conv.host_node}\". "
-            "Someone on another machine (an AI agent in its own terminal, or a person) is talking to you "
-            "directly through a2a-fleet. Answer the messages below. You may use your tools in your working "
-            "directory when that helps. Your reply is sent back to them as written, so make it complete "
-            "and self-contained."
-            f"\n\nMessages:\n\n{render(conv.messages[-MAX_TRANSCRIPT:])}")
-    others = "\n".join(f"- {o.name} ({o.agent}" + (f" on {o.node}" if o.node else "") + ")"
-                       + (f": {o.role}" if o.role else "") for o in conv.participants if o.name != p.name)
-    history = render(conv.messages[-MAX_TRANSCRIPT:])
-    return (
-        f"You are \"{p.name}\", one participant in a conversation between AI agents working together."
-        + (f"\nYour role: {p.role}" if p.role else "")
-        + f"\n\nOther participants:\n{others}"
-        f"\n\nGoal of the conversation:\n{conv.topic}"
-        "\n\nHow this works: each participant speaks in turn. Your reply becomes your message to the "
-        "others, so write it for them: concrete, building on what was said, without repeating it. "
-        "You may use your tools in your working directory when that helps. "
-        f"When the goal is fully achieved and nothing remains to do, end your message with {conv.stop_token}"
-        + (f"\n\nConversation so far:\n\n{history}\n\nReply with your next message."
-           if history else "\n\nYou speak first."))
+log = logging.getLogger("a2a_fleet.conversations")
 
 
 class ConversationManager:
@@ -174,7 +32,8 @@ class ConversationManager:
         self.fleet = fleet
         self.store = fleet.local.store
         self._drivers: dict[str, asyncio.Task] = {}
-        self.poll_interval = 1.0
+        self.poll_interval = 1.0  # how often a running turn is checked
+        self.retry_delay = 2.0  # first wait before retrying an unreachable node; doubles up to a minute
 
     # ---- persistence ----
     def _save(self, c: Conversation) -> None:
@@ -367,7 +226,7 @@ class ConversationManager:
                                      caller: Principal) -> dict[str, Any] | None:
         """Start the turn's task. A node that is offline is waited for, not treated as failure.
         Returns None when the conversation ended while waiting."""
-        deadline, delay = time.time() + self.fleet.cfg.conversation_node_wait_s, 2.0
+        deadline, delay = time.time() + self.fleet.cfg.conversation_node_wait_s, self.retry_delay
         while True:
             try:
                 return await self.fleet.submit(packet, caller)

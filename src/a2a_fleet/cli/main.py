@@ -1,6 +1,6 @@
 """`fleet` command: node administration and a small REST client.
 
-Onboarding commands (setup, discover, pair, connect, autostart) are in cli_setup.py.
+Onboarding commands (setup, discover, pair, connect, autostart) are in setup.py.
 """
 from __future__ import annotations
 
@@ -81,7 +81,7 @@ def local_endpoint(a: argparse.Namespace) -> tuple[str, str | None]:
     --url / FLEET_URL / FLEET_TOKEN win. Without them, use this machine's own
     node: its address from the config and the admin token `fleet setup` saved.
     """
-    from ..net import state
+    from .. import state
 
     url, token = a.url or os.environ.get("FLEET_URL"), os.environ.get("FLEET_TOKEN")
     path = config_path(a.config)
@@ -169,7 +169,7 @@ def cmd_ask(a: argparse.Namespace) -> None:
 
 
 def cmd_mcp_stdio(a: argparse.Namespace) -> None:
-    from .mcp_stdio import run
+    from ..entry.mcp_stdio import run
 
     run(a.url or os.environ.get("FLEET_URL") or "http://127.0.0.1:8765", os.environ.get("FLEET_TOKEN", ""))
 
@@ -293,9 +293,9 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("-f", "--follow", action="store_true")
     s.set_defaults(fn=cmd_log)
 
-    from . import cli_setup  # onboarding commands live in their own module
+    from . import setup  # onboarding commands live in their own module
 
-    cli_setup.register(sub)
+    setup.register(sub)
     a = p.parse_args(argv)
     a.fn(a)
 
