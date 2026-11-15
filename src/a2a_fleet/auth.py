@@ -17,8 +17,8 @@ from .config import AuthConfig
 
 SCOPES: dict[str, frozenset[str]] = {
     "viewer": frozenset({"read"}),
-    "operator": frozenset({"read", "run"}),
-    "admin": frozenset({"read", "run", "approve", "admin"}),
+    "operator": frozenset({"read", "run", "control"}),
+    "admin": frozenset({"read", "run", "control", "approve", "admin"}),
 }
 
 ON_BEHALF_HEADER = "x-fleet-on-behalf-of"

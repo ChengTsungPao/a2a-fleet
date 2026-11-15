@@ -1,0 +1,180 @@
+"""HTTP API for pc-remote. The same routes serve the web page today and a
+native app later."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel, Field
+
+from . import system
+from .config import FEATURES, POWER_ACTIONS, RemoteConfig
+
+
+@dataclass
+class Host:
+    """What the embedding application provides.
+
+    require(permission): "view" or "control". Returns the caller's name or
+        raises PermissionError.
+    audit(actor, action, detail): record a state-changing operation.
+    """
+
+    require: Callable[[str], str]
+    audit: Callable[[str, str, dict[str, Any]], None] = lambda actor, action, detail: None
+
+
+class ClipboardBody(BaseModel):
+    text: str = Field(..., max_length=1_000_000)
+
+
+class ConfirmBody(BaseModel):
+    confirm: bool = False
+
+
+_SAFE_NAME = re.compile(r"[^\w.\- ()\[\]]+", re.UNICODE)
+
+
+def build_router(cfg: RemoteConfig, host: Host, prefix: str = "/api/v1/remote") -> APIRouter:
+    r = APIRouter(prefix=prefix)
+
+    def gate(feature: str, permission: str) -> str:
+        if not cfg.has(feature):
+            raise HTTPException(404, f"'{feature}' is not enabled on this computer")
+        return host.require(permission)
+
+    def unsupported(e: Exception) -> HTTPException:
+        return HTTPException(501, str(e))
+
+    @r.get("/info")
+    def info() -> dict[str, Any]:
+        host.require("view")
+        st = {"hostname": system.platform.node(), "platform": system.platform.system()}
+        return {**st, "features": [f for f in FEATURES if cfg.has(f)],
+                "actions": sorted(cfg.actions) if cfg.has("actions") else [],
+                "power": [p for p in POWER_ACTIONS if p in cfg.power] if cfg.has("power") else [],
+                "media": sorted(system.MEDIA_KEYS) if cfg.has("media") else [],
+                "can_upload": cfg.has("files") and bool(cfg.inbox_dir)}
+
+    @r.get("/status")
+    def status() -> dict[str, Any]:
+        gate("status", "view")
+        return system.status()
+
+    @r.post("/actions/{name}")
+    def run_action(name: str) -> dict[str, Any]:
+        actor = gate("actions", "control")
+        argv = cfg.actions.get(name)
+        if not argv:
+            raise HTTPException(404, f"unknown action '{name}'")
+        result = system.run_action(argv, cfg.action_timeout_s)
+        host.audit(actor, "remote.action", {"name": name, "exit_code": result["exit_code"]})
+        return result
+
+    @r.get("/clipboard")
+    def clipboard_get() -> dict[str, str]:
+        actor = gate("clipboard", "control")  # reading can expose secrets, so it is not a "view"
+        try:
+            text = system.clipboard_get()
+        except system.Unsupported as e:
+            raise unsupported(e)
+        host.audit(actor, "remote.clipboard.read", {"chars": len(text)})
+        return {"text": text}
+
+    @r.put("/clipboard")
+    def clipboard_set(body: ClipboardBody) -> dict[str, int]:
+        actor = gate("clipboard", "control")
+        try:
+            system.clipboard_set(body.text)
+        except system.Unsupported as e:
+            raise unsupported(e)
+        host.audit(actor, "remote.clipboard.write", {"chars": len(body.text)})
+        return {"chars": len(body.text)}
+
+    @r.get("/screenshot")
+    def screenshot(scale: float = 0.5) -> Response:
+        actor = gate("screenshot", "control")
+        try:
+            data = system.screenshot_jpeg(scale)
+        except system.Unsupported as e:
+            raise unsupported(e)
+        host.audit(actor, "remote.screenshot", {"bytes": len(data)})
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @r.post("/media/{key}")
+    def media(key: str) -> dict[str, str]:
+        gate("media", "control")
+        if key not in system.MEDIA_KEYS:
+            raise HTTPException(404, f"unknown media key '{key}'")
+        try:
+            system.media_key(key)
+        except system.Unsupported as e:
+            raise unsupported(e)
+        return {"sent": key}
+
+    @r.post("/power/{action}")
+    def power(action: str, body: ConfirmBody) -> dict[str, str]:
+        actor = gate("power", "control")
+        if action not in cfg.power or action not in POWER_ACTIONS:
+            raise HTTPException(404, f"power action '{action}' is not enabled")
+        if not body.confirm:
+            raise HTTPException(400, "send {\"confirm\": true} to proceed")
+        host.audit(actor, "remote.power", {"operation": action})
+        system.power(action)
+        return {"started": action}
+
+    @r.get("/files")
+    def files(path: str | None = None) -> dict[str, Any]:
+        gate("files", "view")
+        if not path:
+            return {"path": None, "parent": None, "entries": [
+                {"name": root, "path": str(Path(root).resolve()), "is_dir": True, "size": 0, "modified": 0}
+                for root in cfg.file_roots if Path(root).is_dir()]}
+        p = system.resolve_under(path, cfg.file_roots)
+        if not p.is_dir():
+            raise HTTPException(404, "not a folder")
+        roots = {Path(x).resolve() for x in cfg.file_roots}
+        return {"path": str(p), "parent": None if p in roots else str(p.parent),
+                "entries": system.list_dir(p)}
+
+    @r.get("/files/download")
+    def download(path: str) -> FileResponse:
+        actor = gate("files", "control")
+        p = system.resolve_under(path, cfg.file_roots)
+        if not p.is_file():
+            raise HTTPException(404, "not a file")
+        host.audit(actor, "remote.file.download", {"path": str(p), "bytes": p.stat().st_size})
+        return FileResponse(p, filename=p.name)
+
+    @r.put("/files/upload")
+    async def upload(request: Request, name: str) -> dict[str, Any]:
+        """Raw body upload (no multipart): PUT the bytes, pass the file name in the query."""
+        actor = gate("files", "control")
+        if not cfg.inbox_dir:
+            raise HTTPException(404, "no inbox folder is configured")
+        clean = _SAFE_NAME.sub("_", Path(name).name).strip(". ") or "upload"
+        inbox = Path(cfg.inbox_dir)
+        inbox.mkdir(parents=True, exist_ok=True)
+        target, n = inbox / clean, 1
+        while target.exists():  # never overwrite
+            target = inbox / f"{Path(clean).stem} ({n}){Path(clean).suffix}"
+            n += 1
+        limit, size = cfg.max_upload_mb * 2**20, 0
+        try:
+            with open(target, "wb") as f:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > limit:
+                        raise HTTPException(413, f"file is larger than {cfg.max_upload_mb} MB")
+                    f.write(chunk)
+        except HTTPException:
+            target.unlink(missing_ok=True)
+            raise
+        host.audit(actor, "remote.file.upload", {"path": str(target), "bytes": size})
+        return {"name": target.name, "path": str(target), "bytes": size}
+
+    return r

@@ -14,6 +14,7 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 
 from .auth import caller
+from .conversations import ConversationManager, ConversationSpec
 from .fleet import Fleet
 from .models import DelegationPacket, Task
 
@@ -23,7 +24,10 @@ Typical loop: list_nodes -> start_task -> wait_task (repeat while status is queu
 -> read `summary`. Use get_log only when the summary is not enough.
 Status `pending_approval` means a human must approve the task; tell the user and keep waiting.
 To continue an earlier remote conversation pass its `session_id` as `resume_session`.
-Delegate multi-step work that needs judgement; the remote agent has its own context."""
+Delegate multi-step work that needs judgement; the remote agent has its own context.
+Use target_node "auto" (optionally with `requires` labels such as "gpu" or "cloud") to let the fleet choose.
+For a discussion between several agents (for example Claude on one machine and Codex on another),
+use start_conversation, then get_conversation with `since_seq` to read new messages."""
 
 MAX_WAIT_S = 50  # stay under common MCP client tool timeouts
 
@@ -32,7 +36,7 @@ def _brief(task: dict[str, Any]) -> dict[str, Any]:
     return Task.model_validate(task).brief()
 
 
-def build_mcp(fleet: Fleet) -> MCPServer:
+def build_mcp(fleet: Fleet, conversations: ConversationManager) -> MCPServer:
     mcp = MCPServer("a2a-fleet", instructions=INSTRUCTIONS)
 
     @mcp.tool()
@@ -53,11 +57,13 @@ def build_mcp(fleet: Fleet) -> MCPServer:
         callback: list[str] | None = None,
         timeout_s: int | None = None,
         idempotency_key: str | None = None,
+        requires: list[str] | None = None,
     ) -> dict[str, Any]:
         """Start a task on a node and return immediately with a task_id.
 
         instruction: what the remote agent should do (self-contained; it cannot see this conversation).
-        target_node: node name from list_nodes; omit to run on the node serving this MCP endpoint.
+        target_node: node name from list_nodes; omit to run on the node serving this MCP endpoint;
+            "auto" picks the least-loaded online node that has the agent and every label in `requires`.
         agent: agent name on that node (e.g. "claude", "codex").
         workdir: directory on the target node; must be inside that node's allowed_workdirs.
         memory_ref: mem://namespace/key references the remote agent loads as context.
@@ -68,7 +74,7 @@ def build_mcp(fleet: Fleet) -> MCPServer:
         packet = DelegationPacket(
             target_node=target_node, agent=agent, instruction=instruction, workdir=workdir,
             memory_ref=memory_ref or [], resume_session=resume_session, callback=callback or [],
-            timeout_s=timeout_s, idempotency_key=idempotency_key)
+            timeout_s=timeout_s, idempotency_key=idempotency_key, requires=requires or [])
         return _brief(await fleet.submit(packet, caller()))
 
     @mcp.tool()
@@ -111,5 +117,33 @@ def build_mcp(fleet: Fleet) -> MCPServer:
         p = caller()
         p.require("read")
         return [_brief(t) for t in await fleet.list(node, p, status, min(limit, 100))]
+
+    @mcp.tool()
+    async def start_conversation(topic: str, participants: list[dict[str, Any]], max_turns: int = 6) -> dict[str, Any]:
+        """Start a conversation between two or more agents and return its id at once.
+
+        topic: the goal the agents should reach together.
+        participants: 2-8 objects {"name", "agent", "node" (optional, or "auto"), "role" (optional),
+            "workdir" (optional)}. They take turns in the given order.
+        max_turns: total number of messages before the conversation ends by itself.
+        """
+        spec = ConversationSpec(topic=topic, participants=participants, max_turns=max_turns)
+        return conversations.start(spec, caller()).brief()
+
+    @mcp.tool()
+    async def get_conversation(conversation_id: str, since_seq: int = 0) -> dict[str, Any]:
+        """Status of a conversation and its messages with seq greater than since_seq."""
+        caller().require("read")
+        return conversations.get(conversation_id).brief(since_seq)
+
+    @mcp.tool()
+    async def post_message(conversation_id: str, text: str, more_turns: int = 0) -> dict[str, Any]:
+        """Add a message to a conversation as the caller. more_turns re-opens a finished conversation."""
+        return conversations.post(conversation_id, text, caller(), more_turns).brief()
+
+    @mcp.tool()
+    async def stop_conversation(conversation_id: str) -> dict[str, Any]:
+        """Stop a running conversation and cancel the turn in flight."""
+        return conversations.stop(conversation_id, caller()).brief()
 
     return mcp

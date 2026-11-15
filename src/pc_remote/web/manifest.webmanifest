@@ -1,0 +1,10 @@
+{
+  "name": "PC Remote",
+  "short_name": "PC Remote",
+  "description": "Operate your computer from your phone.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#10141c",
+  "theme_color": "#2b4c9b",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

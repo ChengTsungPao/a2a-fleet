@@ -39,6 +39,12 @@ CREATE TABLE IF NOT EXISTS audit (
     hash TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS audit_task ON audit(task_id);
+CREATE TABLE IF NOT EXISTS conversations (
+    id TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    data TEXT NOT NULL
+);
 """
 
 GENESIS = "0" * 64
@@ -122,6 +128,48 @@ class Store:
             ids = [r["id"] for r in rows]
             self._db.executemany("DELETE FROM tasks WHERE id=?", [(i,) for i in ids])
         return ids
+
+    def usage(self, since: float) -> list[dict[str, Any]]:
+        """Metering: what each caller consumed on this node, per agent."""
+        with self._lock:
+            rows = self._db.execute("SELECT data FROM tasks WHERE created_at >= ?", (since,)).fetchall()
+        agg: dict[tuple[str, str], dict[str, Any]] = {}
+        for r in rows:
+            t = Task.model_validate_json(r["data"])
+            a = agg.setdefault((t.requester, t.packet.agent), {
+                "requester": t.requester, "agent": t.packet.agent, "tasks": 0, "succeeded": 0,
+                "run_seconds": 0.0, "cost_usd": 0.0})
+            a["tasks"] += 1
+            a["succeeded"] += t.status is TaskStatus.SUCCEEDED
+            if t.started_at and t.finished_at:
+                a["run_seconds"] += t.finished_at - t.started_at
+            a["cost_usd"] += float(t.meta.get("total_cost_usd") or 0)
+        out = sorted(agg.values(), key=lambda a: a["run_seconds"], reverse=True)
+        for a in out:
+            a["run_seconds"], a["cost_usd"] = round(a["run_seconds"], 1), round(a["cost_usd"], 4)
+        return out
+
+    # ---- conversations (JSON documents, like tasks) ----
+    def save_conversation(self, conv_id: str, status: str, created_at: float, data: str) -> None:
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO conversations VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status, data=excluded.data",
+                (conv_id, status, created_at, data))
+
+    def get_conversation(self, conv_id: str) -> str | None:
+        with self._lock:
+            row = self._db.execute("SELECT data FROM conversations WHERE id=?", (conv_id,)).fetchone()
+        return row["data"] if row else None
+
+    def list_conversations(self, status: str | None = None, limit: int = 50) -> list[str]:
+        q, args = "SELECT data FROM conversations", []
+        if status:
+            q += " WHERE status = ?"
+            args.append(status)
+        q += " ORDER BY created_at DESC LIMIT ?"
+        args.append(limit)
+        with self._lock:
+            return [r["data"] for r in self._db.execute(q, args).fetchall()]
 
     # ---- audit (append-only, hash-chained) ----
     def audit(self, actor: str, action: str, task_id: str | None = None, **detail: Any) -> None:
