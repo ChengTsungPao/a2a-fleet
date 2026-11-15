@@ -1,0 +1,29 @@
+# Cloud hub (the node that runs on AWS). Copy to /data/fleet.toml on the hub.
+# Create tokens with:  fleet --config /data/fleet.toml token new --name <name> --role <role>
+node_name = "hub"
+node_kind = "cloud"
+port = 8765
+data_dir = "/data"
+public_url = "https://fleet.example.com"
+
+# The hub runs no agents itself at tier 1, so nothing may execute here.
+allowed_workdirs = []
+
+[cloud]
+provider = "aws"
+region = "ap-northeast-1"
+tier = 1
+
+# One entry per edge machine. The edge dials in (see edge-uplink.example.toml),
+# so the hub needs no route to it. The edge's token on the hub must have the
+# same name as the peer.
+[[peers]]
+name = "desktop"
+transport = "mailbox"
+
+[[peers]]
+name = "win-laptop"
+transport = "mailbox"
+
+[remote]
+enabled = false

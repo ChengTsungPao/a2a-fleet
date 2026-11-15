@@ -1,47 +1,91 @@
-"""Assemble the ASGI app: auth -> REST + MCP + web UI over one FleetService."""
+"""Assemble the ASGI app: auth -> REST + MCP + web UIs over one FleetService."""
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import httpx
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from mcp.server.transport_security import TransportSecuritySettings
 
+import pc_remote
+
 from . import __version__
-from .api import build_router
-from .auth import Authenticator, AuthMiddleware
+from .auth import Authenticator, AuthMiddleware, caller
 from .config import Config
-from .fleet import Fleet
-from .mcp_server import build_mcp
-from .policy import PolicyError
-from .service import Conflict, FleetService, NotFound
-from .transports import PeerError
+from .core.conversations import ConversationManager
+from .core.policy import PolicyError
+from .core.service import Conflict, FleetService, NotFound
+from .entry.api import build_public_router, build_router
+from .entry.mcp_server import build_mcp
+from .net.fleet import Fleet
+from .net.link import LinkClient
+from .net.pairing import PairingError, PairingManager
+from .net.transports import PeerError
 
 WEB_DIR = Path(__file__).parent / "web"
+REMOTE_WEB_DIR = Path(pc_remote.__file__).parent / "web"
 
 
-def create_app(cfg: Config) -> FastAPI:
+class FleetApp(AuthMiddleware):
+    """The served ASGI app: the auth layer wrapping the FastAPI app.
+
+    `inner` is the app below authentication. Only the reverse link uses it,
+    after setting the caller identity itself.
+    """
+
+    inner: FastAPI
+    service: FleetService
+    fleet: Fleet
+    conversations: ConversationManager
+    pairing: PairingManager
+    links: list[LinkClient]
+
+
+def _remote_host(service: FleetService) -> pc_remote.Host:
+    """Adapt fleet identity and audit to what pc_remote expects."""
+    def require(permission: str) -> str:
+        p = caller()
+        p.require("read" if permission == "view" else "control")
+        return p.name
+
+    return pc_remote.Host(require=require,
+                          audit=lambda actor, action, detail: service.store.audit(actor, action, None, **detail))
+
+
+def create_app(cfg: Config, link_http: httpx.AsyncClient | None = None) -> FleetApp:
     service = FleetService(cfg)
     fleet = Fleet(cfg, service)
-    mcp = build_mcp(fleet)
+    conversations = ConversationManager(fleet)
+    authenticator = Authenticator(cfg.auth)
+    pairing = PairingManager(cfg, fleet, authenticator)
+    mcp = build_mcp(fleet, conversations)
     # Requests are authenticated by bearer token and the server binds to an
     # overlay IP, so the SDK's localhost-only Host check is turned off.
     mcp_app = mcp.streamable_http_app(
         stateless_http=True, json_response=True,
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
+    links: list[LinkClient] = []
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         service.start()
+        conversations.resume_all()
+        link_tasks = [asyncio.create_task(link.run()) for link in links]
         async with mcp.session_manager.run():
             yield
+        for t in link_tasks:
+            t.cancel()
+        for link in links:
+            await link.aclose()
+        await conversations.aclose()
         await fleet.aclose()
         service.stop()
 
     app = FastAPI(title="a2a-fleet", version=__version__, lifespan=lifespan)
-    app.state.service, app.state.fleet = service, fleet
 
     def _err(status: int):
         async def handler(_, exc: Exception) -> JSONResponse:
@@ -51,11 +95,15 @@ def create_app(cfg: Config) -> FastAPI:
     app.add_exception_handler(NotFound, _err(404))
     app.add_exception_handler(Conflict, _err(409))
     app.add_exception_handler(PermissionError, _err(403))
+    app.add_exception_handler(PairingError, _err(403))
     app.add_exception_handler(PolicyError, _err(422))
     app.add_exception_handler(ValueError, _err(422))
     app.add_exception_handler(PeerError, _err(502))
 
-    app.include_router(build_router(fleet))
+    app.include_router(build_router(fleet, conversations, pairing))
+    app.include_router(build_public_router(pairing, fleet))
+    if cfg.remote.enabled:
+        app.include_router(pc_remote.build_router(cfg.remote, _remote_host(service)))
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> dict[str, str]:
@@ -66,6 +114,13 @@ def create_app(cfg: Config) -> FastAPI:
         return FileResponse(WEB_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
+    if cfg.remote.enabled:
+        app.mount("/remote", StaticFiles(directory=REMOTE_WEB_DIR, html=True), name="remote")
     app.mount("/", mcp_app)  # serves /mcp
-    app.add_middleware(AuthMiddleware, authenticator=Authenticator(cfg.auth))
-    return app
+
+    outer = FleetApp(app, authenticator)
+    outer.inner, outer.service, outer.fleet, outer.conversations = app, service, fleet, conversations
+    outer.pairing = pairing
+    links.extend(LinkClient(up, app, link_http) for up in cfg.uplinks)
+    outer.links = links
+    return outer

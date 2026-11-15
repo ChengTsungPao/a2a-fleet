@@ -13,6 +13,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from pc_remote.config import RemoteConfig
+
 DEFAULT_HOME = Path(os.environ.get("FLEET_HOME", Path.home() / ".a2a-fleet"))
 DEFAULT_CONFIG = DEFAULT_HOME / "fleet.toml"
 
@@ -75,23 +77,54 @@ class MemoryProviderConfig(BaseModel):
 
 
 class NotifierConfig(BaseModel):
-    kind: str  # "telegram" | "webhook"
+    kind: str  # "webhook", or a chat platform: "telegram" | "line" | "slack" | "discord"
     events: list[str] = ["task.finished", "approval.requested"]
     url: str | None = None
     secret_env: str | None = None
     bot_token_env: str | None = None
     chat_id: str | None = None
+    # Chat bots (see bots/): put Approve / Reject buttons on approval requests ...
+    approve: bool = False
+    # ... and accept decisions only from these sender ids (default: the chat_id itself).
+    allow: list[str] = []
 
 
 class PeerConfig(BaseModel):
     name: str
+    url: str = ""  # not needed for transport = "mailbox"
+    token_env: str = ""  # environment variable holding this node's token on the peer
+    token: str | None = None  # set by pairing (managed.toml); prefer token_env in fleet.toml
+    transport: str = "http"  # "http" | "mailbox" | a plugin kind; see transports.py
+
+
+class UplinkConfig(BaseModel):
+    """An outbound link to a hub (typically the cloud node).
+
+    This node dials out and long-polls the hub for work, so it needs no open
+    port and works behind NAT. The hub lists this node as a peer with
+    `transport = "mailbox"`.
+    """
+
+    name: str  # the hub's node name
     url: str
-    token_env: str
-    transport: str = "http"  # see transports.py
+    token_env: str  # this node's token on the hub (token name = this node's name)
+    role: Role = "operator"  # ceiling for requests arriving through the hub
+    poll_wait_s: int = 25
+
+
+class CloudConfig(BaseModel):
+    """Reserved for cloud nodes. Nothing here changes behaviour yet; it is
+    reported in node info so the UI can show where and how the hub runs."""
+
+    provider: str = "aws"
+    region: str | None = None
+    tier: int = 1  # see README: deployment tiers
 
 
 class Config(BaseModel):
     node_name: str
+    node_kind: Literal["edge", "cloud"] = "edge"
+    labels: list[str] = []  # advertised for automatic placement, e.g. ["gpu", "office-lan"]
     bind_host: str = "127.0.0.1"
     port: int = 8765
     data_dir: Path = DEFAULT_HOME / "data"
@@ -111,17 +144,30 @@ class Config(BaseModel):
     notifiers: dict[str, NotifierConfig] = {}
     default_callbacks: list[str] = []
     peers: list[PeerConfig] = []
+    uplinks: list[UplinkConfig] = []
+    cloud: CloudConfig | None = None
+    remote: RemoteConfig = RemoteConfig()  # phone control of this computer (pc_remote)
+    # How long a conversation keeps retrying a participant whose node is offline.
+    conversation_node_wait_s: int = 3600
 
     # Modules imported at startup; they register agents, memory providers,
     # notifiers or transports through the public registries.
     plugins: list[str] = []
     extra: dict[str, Any] = Field(default_factory=dict)  # free-form, for plugins
+    # Where pairing stores what it learns (managed.toml beside the config). Set by
+    # load_config; None means "keep it in memory only" (tests, embedded use).
+    state_file: Path | None = Field(None, exclude=True)
 
     @model_validator(mode="after")
     def _unique_names(self) -> "Config":
         names = [p.name for p in self.peers] + [self.node_name]
         if len(set(names)) != len(names):
             raise ValueError("node_name and peer names must be unique")
+        if "auto" in names:
+            raise ValueError("'auto' is reserved and cannot be a node name")
+        for up in self.uplinks:  # an uplink is also a normal peer for outbound requests
+            if self.peer(up.name) is None:
+                self.peers.append(PeerConfig(name=up.name, url=up.url, token_env=up.token_env))
         return self
 
     def peer(self, name: str) -> PeerConfig | None:
@@ -133,9 +179,18 @@ def config_path(explicit: str | os.PathLike[str] | None = None) -> Path:
 
 
 def load_config(path: str | os.PathLike[str] | None = None) -> Config:
+    """Read fleet.toml and merge in what pairing has learned (managed.toml)."""
+    from .net import state  # late import: state builds on the models above
+
     p = config_path(path)
     with open(p, "rb") as f:
-        return Config.model_validate(tomllib.load(f))
+        cfg = Config.model_validate(tomllib.load(f))
+    cfg.state_file = p.parent / state.MANAGED_FILE
+    managed = state.load(cfg.state_file)
+    # fleet.toml wins when both define the same name.
+    cfg.auth.tokens += [t for t in managed.tokens if all(t.name != x.name for x in cfg.auth.tokens)]
+    cfg.peers += [m for m in managed.peers if cfg.peer(m.name) is None and m.name != cfg.node_name]
+    return cfg
 
 
 def toml_str(s: str) -> str:
@@ -162,6 +217,10 @@ kind = "claude"
 
 [agents.codex]
 kind = "codex"
+
+# [agents.antigravity]
+# kind = "antigravity"
+# extra_args = ["--mode", "accept-edits"]
 
 # Whitelisted one-tap actions (the instruction is the action name, never a shell string).
 # [agents.action]
@@ -192,4 +251,15 @@ instruction_regex = "(?i)\\\\b(deploy|production|prod|drop table|force[- ]push|r
 # name = "win-laptop"
 # url = "http://10.147.0.2:8765"
 # token_env = "LAPTOP_TOKEN"
+
+# Phone control of this computer (served at /remote/). Status is read-only;
+# add features to allow more: actions, clipboard, files, screenshot, media, power.
+[remote]
+enabled = true
+features = ["status"]
+# file_roots = ["C:/Users/me/Documents"]
+# inbox_dir = "C:/Users/me/Downloads/from-phone"
+# power = ["lock", "sleep"]
+# [remote.actions]
+# gpu = ["nvidia-smi"]
 """
