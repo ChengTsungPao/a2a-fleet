@@ -7,6 +7,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -45,7 +46,24 @@ def _gpus() -> list[dict[str, Any]]:
     return gpus
 
 
+STATUS_TTL_S = 2.0
+_status_cache: tuple[float, dict[str, Any]] | None = None
+_status_lock = threading.Lock()
+
+
 def status() -> dict[str, Any]:
+    """Machine status. Sampling walks every process and waits 0.3s, so the result
+    is shared for a couple of seconds: several open pages cost one sample."""
+    global _status_cache
+    with _status_lock:
+        if _status_cache and time.monotonic() - _status_cache[0] < STATUS_TTL_S:
+            return _status_cache[1]
+        fresh = _sample_status()
+        _status_cache = (time.monotonic(), fresh)
+        return fresh
+
+
+def _sample_status() -> dict[str, Any]:
     psutil.cpu_percent(interval=None)
     for p in psutil.process_iter():
         try:

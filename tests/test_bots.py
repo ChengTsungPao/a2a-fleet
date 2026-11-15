@@ -164,7 +164,7 @@ def test_notifications_reach_bots_and_webhooks(svc, http, operator):
     hook = http.sent("http://hook/x")[0]
     assert hook["headers"]["X-Fleet-Signature"] == "sha256=" + hmac.new(b"s3cret", hook["content"], hashlib.sha256).hexdigest()
     payload = json.loads(hook["content"])
-    assert payload["task"]["summary"] == "done" and payload["link"] == f"http://10.0.0.1:8765/#/tasks/{task.id}"
+    assert payload["task"]["summary"] == "done" and payload["link"] == f"http://10.0.0.1:8765/#/tasks/{task.id}/n"
     tg = http.sent("sendMessage")[0]["json"]
     assert "succeeded" in tg["text"] and "done" in tg["text"]
     assert tg["reply_markup"]["inline_keyboard"] == [[{"text": "Open", "url": payload["link"]}]]  # no decision buttons

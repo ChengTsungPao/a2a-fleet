@@ -130,7 +130,11 @@ class LinkClient:
             else:
                 r = await self._local.request(env["method"], "/api/v1" + path,
                                               params=env.get("params"), json=env.get("json"))
-                status, body = r.status_code, r.json()
+                if r.headers.get("content-type", "").startswith("application/json"):
+                    status, body = r.status_code, r.json()
+                else:  # files, screenshots: the link carries JSON only
+                    status, body = 415, {"detail": "this endpoint returns a file and cannot be reached through "
+                                                   "the hub link; open the node directly"}
         except Exception as e:
             status, body = 500, {"detail": f"{type(e).__name__}: {e}"}
         finally:

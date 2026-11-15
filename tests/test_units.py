@@ -135,7 +135,7 @@ def test_policy_rules_match_on_agent_caller_and_directory(tmp_path):
     engine = PolicyEngine(cfg)
     p = DelegationPacket(agent="echo", instruction="x")
     assert engine.evaluate(p, "phone", str(inside)).rule == "phone-no-secrets"
-    assert engine.evaluate(p, "desk>phone", str(inside)).effect == "allow"  # the full name is "desk>phone", the base is "desk"
+    assert engine.evaluate(p, "desk>phone", str(inside)).effect == "deny"  # the phone, relayed by the desktop
     assert engine.evaluate(p, "phone>agent", str(inside)).effect == "deny"  # rules also match the forwarding node
     assert engine.evaluate(p, "phone", str(other)).effect == "allow"
     assert engine.evaluate(DelegationPacket(agent="sleep", instruction="x"), "anyone", str(other)).rule == "codex-reviewed"
