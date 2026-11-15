@@ -2,12 +2,14 @@
 import asyncio
 
 import httpx
+import pytest
 from conftest import OPERATOR, make_config
 from fastapi.testclient import TestClient
 
 from a2a_fleet.app import create_app
-from a2a_fleet.auth import hash_token
+from a2a_fleet.auth import Principal, hash_token
 from a2a_fleet.config import TokenConfig
+from a2a_fleet.net.transports import PeerError
 
 EDGE_ON_HUB = "tok-edge-on-hub"
 
@@ -23,7 +25,7 @@ def test_hub_reaches_an_edge_that_only_dials_out(tmp_path, monkeypatch):
     cfg_hub = make_config(tmp_path / "hub", node_name="hub", node_kind="cloud",
                           peers=[{"name": "edge", "transport": "mailbox"}])
     cfg_hub.auth.tokens.append(TokenConfig(name="edge", role="operator", token_sha256=hash_token(EDGE_ON_HUB)))
-    cfg_edge = make_config(tmp_path / "edge", node_name="edge",
+    cfg_edge = make_config(tmp_path / "edge", node_name="edge", remote={"features": ["status", "screenshot"]},
                            uplinks=[{"name": "hub", "url": "http://hub", "token_env": "HUB_TOKEN", "poll_wait_s": 1}])
 
     async def scenario():
@@ -61,6 +63,13 @@ def test_hub_reaches_an_edge_that_only_dials_out(tmp_path, monkeypatch):
             # errors keep their status across the link
             r = await to_hub.post("/api/v1/tasks", headers=H(OPERATOR), json={**body, "agent": "nope"})
             assert r.status_code == 422
+            # a file-returning endpoint cannot travel over the JSON link, and says so
+            monkeypatch.setattr("pc_remote.system.screenshot_jpeg", lambda scale=0.5: b"jpeg-bytes")
+            with pytest.raises(PeerError) as refused:
+                await hub.fleet._peer("edge", Principal("desktop", "operator"), "GET", "/remote/screenshot")
+            assert refused.value.status == 415 and "open the node directly" in refused.value.detail
+            status = await hub.fleet._peer("edge", Principal("desktop", "operator"), "GET", "/remote/status")
+            assert status["cpu"]["cores"] >= 1  # JSON endpoints of the same package do work
             # only the edge's own token may collect the edge's mail
             r = await to_hub.post("/api/v1/link/poll", headers=H(OPERATOR), json={"wait_s": 0})
             assert r.status_code == 403

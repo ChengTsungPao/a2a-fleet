@@ -344,13 +344,24 @@ class ConversationManager:
         node = task["node"]
         if p.node == "auto":
             p.node = node  # stay on the chosen machine so the agent session can be resumed
-        conv.current = {"participant": p.name, "node": node, "task_id": task["id"], "state": task["status"]}
-        self._save(conv)
+        self._set_current(conv.id, {"participant": p.name, "node": node, "task_id": task["id"], "state": task["status"]})
 
         task = await self._follow(conv.id, task, node, caller)
         if task is None:
             return
         self._record(self.get(conv.id), p, task, node, delivered)  # reload: a human may have posted meanwhile
+
+    def _set_current(self, conv_id: str, current: dict[str, Any] | None) -> None:
+        """Update only the "turn in flight" marker, on a freshly loaded copy.
+
+        A conversation object held across an await is stale: a person may have
+        posted a message or extended the turns meanwhile, and saving the old
+        object would erase that. Load, change one field, save, with no await
+        in between.
+        """
+        conv = self.get(conv_id)
+        conv.current = current
+        self._save(conv)
 
     async def _submit_when_reachable(self, conv: Conversation, p: Participant, packet: DelegationPacket,
                                      caller: Principal) -> dict[str, Any] | None:
@@ -364,8 +375,8 @@ class ConversationManager:
                 if e.status != 502 or time.time() > deadline:
                     self._end(conv, "failed", f"{p.name}: {e.detail}")
                     return None
-                conv.current = {"participant": p.name, "node": p.node, "state": "waiting_for_node", "detail": e.detail}
-                self._save(conv)
+                self._set_current(conv.id, {"participant": p.name, "node": p.node, "state": "waiting_for_node",
+                                            "detail": e.detail})
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 60)
                 if self.get(conv.id).status != ACTIVE:

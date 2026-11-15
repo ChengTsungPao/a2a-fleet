@@ -2,7 +2,7 @@
 
 import { ACTIVE, ago, api, can, confirmButton, dur, every, fill, guard, h, meta, nodes, option, pill, prefs, taskHref, tasksAcross, toast } from "../lib.js";
 
-const STATUSES = ["running", "queued", "pending_approval", "succeeded", "failed", "cancelled", "rejected", "timed_out"];
+const STATUSES = ["running", "queued", "pending_approval", "succeeded", "failed", "cancelled", "rejected", "timed_out", "expired", "interrupted"];
 
 export function taskCard(t) {
   return h("a", { class: "card", href: taskHref(t) },

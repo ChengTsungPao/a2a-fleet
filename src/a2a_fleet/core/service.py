@@ -24,7 +24,7 @@ from ..auth import Principal
 from ..bots import build_bots, start_polling
 from ..config import Config
 from ..models import TERMINAL, Approval, ApprovalDecision, DelegationPacket, LogChunk, Task, TaskStatus
-from .memory import MemoryResolver
+from .memory import MemoryError_, MemoryResolver
 from .notify import NotificationHub
 from .policy import PolicyEngine, PolicyError
 from .store import Store
@@ -32,6 +32,10 @@ from .store import Store
 log = logging.getLogger("a2a_fleet.core.service")
 
 MAX_LOG_CHUNK = 1_000_000
+# Prompts go to agents as UTF-8 and their output is read as UTF-8. A Python-based
+# agent on Windows would otherwise use the ANSI code page and garble non-ASCII text.
+# These are defaults: the node's own environment or the agent's `env` can override them.
+UTF8_ENV = {"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
 
 
 class NotFound(Exception):
@@ -40,6 +44,37 @@ class NotFound(Exception):
 
 class Conflict(Exception):
     pass
+
+
+def originator(name: str) -> str:
+    """Who a request really came from: the last hop of "node>...>originator"."""
+    return name.rsplit(">", 1)[-1]
+
+
+def whole_characters(data: bytes, at_start_of_file: bool, at_end_of_file: bool) -> tuple[int, bytes]:
+    """Trim a byte slice of UTF-8 text to whole characters.
+
+    A chunk boundary can fall inside a multi-byte character (every CJK character
+    is three bytes). Returns (bytes skipped at the front, the trimmed slice): a
+    partial character at the front belongs to the previous chunk, one at the end
+    is left for the next chunk.
+    """
+    skipped = 0
+    if not at_start_of_file:
+        while skipped < min(3, len(data)) and 0x80 <= data[skipped] <= 0xBF:  # continuation bytes
+            skipped += 1
+    data = data[skipped:]
+    if not at_end_of_file:
+        for cut in range(1, min(4, len(data)) + 1):  # look back for a lead byte with too few followers
+            lead = data[-cut]
+            if lead >= 0xC0:
+                needed = 2 if lead < 0xE0 else 3 if lead < 0xF0 else 4
+                if cut < needed:
+                    data = data[:-cut]
+                break
+            if lead < 0x80:
+                break
+    return skipped, data
 
 
 def kill_tree(proc: subprocess.Popen) -> None:
@@ -107,16 +142,21 @@ class FleetService:
     # ---- commands ----
     def submit(self, packet: DelegationPacket, caller: Principal) -> Task:
         caller.require("run")
+        with self._lock:  # the idempotency check and the insert below must not interleave
+            return self._submit(packet, caller)
+
+    def _submit(self, packet: DelegationPacket, caller: Principal) -> Task:
         if packet.idempotency_key:
             existing = self.store.find_idempotent(caller.name, packet.idempotency_key)
             if existing:
                 return existing
         try:
             workdir = self.policy.resolve_workdir(packet)
-        except PolicyError as e:
+            self.memory.validate(packet.memory_ref)  # a typo is a 422 now, not a failed task later
+        except (PolicyError, MemoryError_) as e:
             self.store.audit(caller.name, "task.refused", agent=packet.agent,
                              workdir=packet.workdir, reason=str(e))
-            raise
+            raise PolicyError(str(e)) from e
         decision = self.policy.evaluate(packet, caller.name, workdir)
         status = {"allow": TaskStatus.QUEUED, "deny": TaskStatus.REJECTED,
                   "require_approval": TaskStatus.PENDING_APPROVAL}[decision.effect]
@@ -153,7 +193,12 @@ class FleetService:
             task = self.get(task_id)
             if task.status is not TaskStatus.PENDING_APPROVAL:
                 raise Conflict(f"task is '{task.status.value}', not pending approval")
-            if task.requester == caller.name and not self.cfg.auth.allow_self_approval:
+            if task.approval_expires_at and task.approval_expires_at < time.time():
+                # the janitor sweeps every 30s; do not let a decision slip through that gap
+                self._finish(task, TaskStatus.EXPIRED, error="approval did not arrive in time")
+                raise Conflict("the approval window for this task has expired")
+            # Compare originators: "desktop>phone" and "phone" are the same requester.
+            if originator(task.requester) == originator(caller.name) and not self.cfg.auth.allow_self_approval:
                 self.store.audit(caller.name, "approval.refused", task.id, reason="self-approval")
                 raise PermissionError("a requester cannot approve their own task")
             task.approval = Approval(decision=decision.decision, decided_by=caller.name,
@@ -204,7 +249,8 @@ class FleetService:
             with open(path, "rb") as f:
                 f.seek(offset)
                 data = f.read(limit)
-        nxt = offset + len(data)
+        skipped, data = whole_characters(data, at_start_of_file=offset == 0, at_end_of_file=offset + len(data) >= size)
+        nxt = offset + skipped + len(data)
         return LogChunk(task_id=task_id, stream=stream, offset=offset, next_offset=nxt,
                         eof=task.status in TERMINAL and nxt >= size,
                         text=data.decode("utf-8", errors="replace"))
@@ -311,7 +357,7 @@ class FleetService:
             proc = subprocess.Popen(
                 inv.argv, cwd=task.workdir, stdout=fo, stderr=fe,
                 stdin=subprocess.PIPE if inv.stdin is not None else subprocess.DEVNULL,
-                env={**os.environ, **inv.env, "FLEET_TASK_ID": task.id, "FLEET_NODE": task.node}, **own_group)
+                env={**UTF8_ENV, **os.environ, **inv.env, "FLEET_TASK_ID": task.id, "FLEET_NODE": task.node}, **own_group)
             if inv.stdin is not None:
                 threading.Thread(target=_feed, args=(proc, inv.stdin), daemon=True).start()
             deadline = time.time() + timeout

@@ -130,24 +130,24 @@ class Store:
         return ids
 
     def usage(self, since: float) -> list[dict[str, Any]]:
-        """Metering: what each caller consumed on this node, per agent."""
+        """Metering: what each caller consumed on this node, per agent.
+
+        Aggregated by SQLite straight from the JSON documents, so the (long)
+        instructions and summaries are never loaded.
+        """
+        query = """
+            SELECT requester,
+                   json_extract(data, '$.packet.agent') AS agent,
+                   COUNT(*) AS tasks,
+                   SUM(status = 'succeeded') AS succeeded,
+                   SUM(MAX(0, COALESCE(json_extract(data, '$.finished_at') - json_extract(data, '$.started_at'), 0))) AS run_seconds,
+                   SUM(COALESCE(json_extract(data, '$.meta.total_cost_usd'), 0)) AS cost_usd
+            FROM tasks WHERE created_at >= ?
+            GROUP BY requester, agent ORDER BY run_seconds DESC, requester, agent"""
         with self._lock:
-            rows = self._db.execute("SELECT data FROM tasks WHERE created_at >= ?", (since,)).fetchall()
-        agg: dict[tuple[str, str], dict[str, Any]] = {}
-        for r in rows:
-            t = Task.model_validate_json(r["data"])
-            a = agg.setdefault((t.requester, t.packet.agent), {
-                "requester": t.requester, "agent": t.packet.agent, "tasks": 0, "succeeded": 0,
-                "run_seconds": 0.0, "cost_usd": 0.0})
-            a["tasks"] += 1
-            a["succeeded"] += t.status is TaskStatus.SUCCEEDED
-            if t.started_at and t.finished_at:
-                a["run_seconds"] += t.finished_at - t.started_at
-            a["cost_usd"] += float(t.meta.get("total_cost_usd") or 0)
-        out = sorted(agg.values(), key=lambda a: a["run_seconds"], reverse=True)
-        for a in out:
-            a["run_seconds"], a["cost_usd"] = round(a["run_seconds"], 1), round(a["cost_usd"], 4)
-        return out
+            rows = self._db.execute(query, (since,)).fetchall()
+        return [{"requester": r["requester"], "agent": r["agent"], "tasks": r["tasks"], "succeeded": r["succeeded"],
+                 "run_seconds": round(r["run_seconds"], 1), "cost_usd": round(r["cost_usd"], 4)} for r in rows]
 
     # ---- conversations (JSON documents, like tasks) ----
     def save_conversation(self, conv_id: str, status: str, created_at: float, data: str) -> None:

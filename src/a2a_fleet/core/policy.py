@@ -55,11 +55,13 @@ class PolicyEngine:
         return str(Path(workdir).resolve())
 
     def evaluate(self, packet: DelegationPacket, caller: str, workdir: str) -> Decision:
-        base_caller = caller.split(">")[0]
+        # A forwarded caller reads "node>...>originator". A rule naming any hop applies:
+        # "phone" matches the phone whether it called directly or through the desktop.
+        hops = {caller, *caller.split(">")}
         for r in self.cfg.policy.rules:
             if r.agents and packet.agent not in r.agents:
                 continue
-            if r.callers and caller not in r.callers and base_caller not in r.callers:
+            if r.callers and hops.isdisjoint(r.callers):
                 continue
             if r.workdirs and not _glob_match(workdir, r.workdirs):
                 continue

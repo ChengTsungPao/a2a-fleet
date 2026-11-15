@@ -121,6 +121,9 @@ class AntigravityAdapter(_CliAdapter):
 class CommandAdapter(AgentAdapter):
     """Any CLI that reads its prompt from stdin (local LLM runners, custom scripts)."""
 
+    def available(self) -> bool:  # reported in list_nodes and used by automatic placement
+        return bool(self.cfg.argv) and resolve_command(self.cfg.argv[0]) is not None
+
     def build(self, task: Task, prompt: str) -> Invocation:
         if not self.cfg.argv:
             raise ValueError(f"agents.{self.name}.argv is empty")

@@ -54,7 +54,7 @@ class NotificationHub:
 
     def emit(self, event: str, task: Task) -> None:
         names = list(dict.fromkeys([*self.cfg.default_callbacks, *task.packet.callback]))
-        link = f"{self.cfg.public_url.rstrip('/')}/#/tasks/{task.id}" if self.cfg.public_url else None
+        link = f"{self.cfg.public_url.rstrip('/')}/#/tasks/{task.id}/{task.node}" if self.cfg.public_url else None
         for name in names:
             ncfg = self.cfg.notifiers.get(name)
             if ncfg is None or event not in ncfg.events:

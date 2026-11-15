@@ -62,7 +62,8 @@ class MemoryResolver:
     def __init__(self, providers: list[MemoryProviderConfig]):
         self.providers = providers
 
-    def resolve(self, ref: str) -> str:
+    def _locate(self, ref: str) -> tuple[MemoryProviderConfig, str, str]:
+        """Check a reference's shape and find the provider that serves it."""
         m = _REF_RE.match(ref)
         if not m or ".." in ref:
             raise MemoryError_(f"invalid memory_ref: {ref}")
@@ -73,6 +74,15 @@ class MemoryResolver:
             raise MemoryError_(f"no memory provider for namespace '{namespace}'")
         if cfg.kind not in PROVIDERS:
             raise MemoryError_(f"unknown memory provider kind '{cfg.kind}'")
+        return cfg, namespace, key
+
+    def validate(self, refs: list[str]) -> None:
+        """Reject malformed or unservable references up front, without fetching anything."""
+        for ref in refs:
+            self._locate(ref)
+
+    def resolve(self, ref: str) -> str:
+        cfg, namespace, key = self._locate(ref)
         return PROVIDERS[cfg.kind](cfg, namespace, key)[: cfg.max_chars]
 
     def build_prompt(self, instruction: str, refs: list[str]) -> str:
