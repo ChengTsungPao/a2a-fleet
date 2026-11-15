@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0f6d6a">
+  <title>Fleet</title>
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#/fleet"><img src="/static/icon.svg" alt="" width="22" height="22"><span>Fleet</span></a>
+    <span id="whoami" class="who"></span>
+  </header>
+  <nav class="tabs" aria-label="Sections">
+    <a href="#/fleet" data-tab="fleet"><span class="ico">◎</span>Fleet</a>
+    <a href="#/tasks" data-tab="tasks"><span class="ico">☰</span>Tasks</a>
+    <a href="#/approvals" data-tab="approvals"><span class="ico">✓</span>Approvals<b id="badge" hidden></b></a>
+    <a href="#/audit" data-tab="audit"><span class="ico">⛓</span>Audit</a>
+  </nav>
+  <main id="view" tabindex="-1"></main>
+  <a class="fab" href="#/new" aria-label="New task">＋ <span>New task</span></a>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>
