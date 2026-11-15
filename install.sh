@@ -15,7 +15,10 @@ if ! command -v uv >/dev/null 2>&1; then
 fi
 
 echo "Installing fleet from $repo ..."
-uv tool install --force --python 3.12 "$repo"
+uv tool install --force --python 3.12 "$repo" || {
+    echo "Install failed. If a fleet node is running, stop it first." >&2
+    exit 1
+}
 uv tool update-shell >/dev/null 2>&1 || true
 
 "$(uv tool dir --bin)/fleet" setup "$@"
