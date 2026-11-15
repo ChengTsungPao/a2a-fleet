@@ -425,7 +425,7 @@ flowchart LR
 | 限制 | 影響 | 怎麼辦 |
 |---|---|---|
 | 經桌機轉送的請求，在筆電上的權限以筆電發給桌機的 token 為上限 | 桌機的 admin 不能批准筆電上的任務 | 直接開筆電的 UI 審批，或用聊天機器人的按鈕 |
-| 不能批准自己提交的任務 | 只有一個 admin token 時會被擋 | harness 用 `fleet connect` 發的 operator token，人用 admin token |
+| 不能批准自己提交的任務；以**原始發起者**判斷，經哪台轉送都一樣（`desktop>phone` 與 `phone` 視為同一人） | 用同一個名字的 token 送出又批准會被擋 | harness 用 `fleet connect` 發的 operator token（名字是 harness 名稱），人用 admin token |
 | 一個 Telegram bot 只能被一個節點輪詢 | 兩個節點都開 `approve` 會互搶 | 每個節點用自己的 bot，或只在一個節點開 |
 | LINE 與 Slack 的按鈕靠平台呼叫節點的 webhook | 只有 ZeroTier 時平台連不進來，按鈕沒反應（通知仍會到） | 用 Telegram 審批；或把節點放在公開的 HTTPS 網址後面（雲端 hub、通道） |
 | Discord 只做通知 | 沒有按鈕 | 訊息裡有連結，點進去在網頁上審批 |
@@ -439,6 +439,7 @@ flowchart LR
 | 升級前要先停止節點 | Windows 會因檔案被占用而安裝失敗 | 先停再跑安裝程式 |
 | 節點重啟時正在跑的任務會標為 `interrupted` | 該任務不會自動重跑（討論室的回合會） | 用「Run again」 |
 | hub 的反向通道佇列在記憶體 | hub 重啟會掉未送達的請求 | 呼叫方收到 `502` 後重試 |
+| 反向通道只傳 JSON | 經 hub 不能下載檔案或截圖（回 `415`） | 直接連該節點 |
 | 沒有速率限制與用量配額 | 有 token 的人可以無限派工 | 用政策規則要求審批；用量可事後在 Fleet 頁查 |
 | PC Remote 的媒體鍵只有 Windows；剪貼簿、截圖、電源在 macOS / Linux 未實測 | — | — |
 
@@ -594,7 +595,7 @@ gpu = ["nvidia-smi"]
 
 環境：Windows 11，同一台機器上的多個節點。
 
-- **自動化測試**：119 個，Linux 與 Windows 的 CI 都跑；程式碼覆蓋率約 93%（沒涵蓋的主要是真的會動到作業系統的剪貼簿、截圖、媒體鍵、電源）。
+- **自動化測試**：129 個，Linux、Windows、macOS 的 CI 都跑；程式碼覆蓋率約 93%（沒涵蓋的主要是真的會動到作業系統的剪貼簿、截圖、媒體鍵、電源）。
 - **安裝與配對**：
   - `install.ps1` 在隔離的位置完整跑過（安裝、`fleet setup` 偵測到真實的 ZeroTier 位址）。
   - 兩個節點綁在真實的 ZeroTier 位址上，`fleet discover` 掃描真實的 /24 子網找到彼此，`fleet pair` 以配對碼配對，之後互相 `fleet ask` 成功；重啟後配對仍在。
@@ -617,7 +618,7 @@ gpu = ["nvidia-smi"]
 - **AWS**：沒有建立任何資源。
 - **`fleet connect` 實際寫入 harness 設定**：只用 `--print` 檢查過產生的指令；Antigravity 與 Hermes 是手動註冊測試項目後再移除。
 - **`fleet autostart`**：只用 `--print` 檢查過，沒有真的註冊開機啟動。
-- **`install.sh`（macOS / Linux）**：沒有執行過。
+- **`install.sh`（macOS / Linux）**：沒有執行過。測試在 macOS 的 CI 通過，但沒有在 macOS 上實際安裝或跑過 agent。
 - **聊天機器人**：Telegram、LINE、Slack、Discord 都是以替身的平台 API 測試（送出的內容、簽章驗證、白名單、決定流程），**沒有接任何真的 bot**。webhook 通知、HTTP 記憶來源同樣只用替身測過。
 - **pc_remote 的媒體鍵與電源**：沒有真的觸發；macOS / Linux 分支未執行。
 - **Codex 的 Streamable HTTP 接法**：只測過 stdio。
@@ -642,7 +643,7 @@ uv run ruff check src tests
 uv run fleet --help
 ```
 
-CI（`.github/workflows/ci.yml`）在 Linux 與 Windows 上跑 lint 與全部測試；合併前必須全綠。
+CI（`.github/workflows/ci.yml`）在 Linux、Windows、macOS 上跑 lint 與全部測試；合併前必須全綠。
 
 | 測試檔 | 涵蓋 |
 |---|---|
@@ -657,6 +658,7 @@ CI（`.github/workflows/ci.yml`）在 Linux 與 Windows 上跑 lint 與全部測
 | `test_remote.py` | pc_remote 內嵌與獨立執行、權限、檔案邊界、不依賴 fleet |
 | `test_bots.py` | bot 樣板的共用規則、各平台的送出內容與簽章驗證、webhook 路由、新增平台的範例 |
 | `test_units.py` | adapter 解析、政策比對、記憶來源、狀態檔、探索、外掛 |
+| `test_review_fixes.py` | 每個在 review 中找到的缺陷各一個回歸測試 |
 | `test_web_assets.py` | 前端每個 script 的語法、路由完整性 |
 
 目錄：
