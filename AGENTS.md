@@ -47,7 +47,7 @@ tests/  deploy/  docs/img/  install.ps1  install.sh
 
 ## 改完要做的事
 
-- **測試與 lint 全綠**。新功能要有測試；修 bug 先寫會失敗的測試。CI 在 Linux 與 Windows 都跑，兩邊都要過。
+- **測試與 lint 全綠**。新功能要有測試；修 bug 先寫會失敗的測試。CI 在 Linux、Windows、macOS 都跑，三邊都要過。
 - **三份文件一起更新**，內容要一致：
   1. `README.md`：使用方式、限制與注意事項、需求對照、驗證範圍。
   2. `ARCHITECTURE.md`：功能地圖、流程圖、模組、設計決定。

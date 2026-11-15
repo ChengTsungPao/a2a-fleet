@@ -368,7 +368,8 @@ stateDiagram-v2
 | `claude` 是 `.cmd` shim，無法直接啟動 | 找到後改用 `cmd.exe /d /c <path>` |
 | 引號地獄、中文 prompt 壞掉 | prompt 一律走 stdin；命令列只有固定旗標 |
 | 非互動環境 PATH 不同 | 找不到時明確報錯，可在 `agents.<name>.command` 填絕對路徑 |
-| 長 log 塞爆呼叫端 | 輸出直接寫入本地檔案，用 offset 分段讀 |
+| 長 log 塞爆呼叫端 | 輸出直接寫入本地檔案，用 offset 分段讀；分段切在字元邊界上，中文不會被切壞 |
+| Python 寫的 agent 在 Windows 用 ANSI 編碼讀 stdin | 預設給子程序 `PYTHONUTF8=1`，prompt 與輸出一律 UTF-8 |
 | Headless 權限確認卡死 | 權限由**執行節點**的設定或 `extra_args` 決定，呼叫端不能指定 |
 | 取消時子程序殘留 | Windows 用 `taskkill /T /F`，POSIX 用 process group |
 
@@ -495,8 +496,8 @@ class MyBot(ChatBot):
 | Token | 設定檔只存 SHA-256；產生時顯示一次 |
 | 角色 | `viewer`（read）、`operator`（read、run、control）、`admin`（另加 approve、admin） |
 | 硬限制 | 未知 agent、不在 `allowed_workdirs` 的目錄，直接拒絕並記入稽核 |
-| 政策規則 | 依序比對 `agents`、`callers`、`workdirs`、`instruction_regex`，第一條命中的生效 |
-| 審批 | 需要 `approve`；預設不能審批自己的任務；決定只接受一次；逾時過期 |
+| 政策規則 | 依序比對 `agents`、`callers`、`workdirs`、`instruction_regex`，第一條命中的生效。轉送來的呼叫者是 `節點>…>發起者`，`callers` 比對其中任何一跳 |
+| 審批 | 需要 `approve`；預設不能審批自己的任務（以原始發起者判斷，不看經過哪台）；決定只接受一次；逾時的請求在決定當下就會被擋，不等清理程序 |
 | 審批的入口 | Web UI、`fleet approve`、REST、聊天機器人的按鈕（Telegram、LINE、Slack）。**MCP 沒有審批工具**：agent 不能批准 agent |
 | 聊天機器人 | 只接受白名單裡的發話者；以 `<平台>:<notifier>` 的身分記錄；白名單外的按壓、簽章錯誤的 webhook 都被拒絕並寫入稽核 |
 | 稽核鏈 | 竄改任何一筆，`audit/verify` 會指出斷點。任務、對話、配對、電腦控制都記在同一條鏈上 |
@@ -847,7 +848,7 @@ def last_first(conv):
 已知限制（使用上會遇到的，另見 README 的「限制與注意事項」）：
 
 - 互動中的 harness session 不能被推播；對方要主動發起時，是去問這台節點上的 headless agent。
-- hub 的 mailbox 在記憶體裡，hub 重啟會掉未送達的請求。
+- hub 的 mailbox 在記憶體裡，hub 重啟會掉未送達的請求；反向通道只傳 JSON，檔案與截圖要直接連該節點。
 - 修改 `fleet.toml` 要重啟節點（配對與 `fleet connect` 不用）。
 - 升級前要先停止節點，否則 Windows 會因檔案被占用而安裝失敗。
 - 沒有速率限制與用量配額。
