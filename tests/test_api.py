@@ -2,11 +2,10 @@ import json
 import time
 
 import pytest
+from conftest import ADMIN, OPERATOR, VIEWER
 from fastapi.testclient import TestClient
 
 from a2a_fleet.app import create_app
-
-from conftest import ADMIN, OPERATOR, VIEWER
 
 
 def H(token):

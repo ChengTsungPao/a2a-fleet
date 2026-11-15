@@ -180,7 +180,7 @@ def config_path(explicit: str | os.PathLike[str] | None = None) -> Path:
 
 def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     """Read fleet.toml and merge in what pairing has learned (managed.toml)."""
-    from . import state  # late import: state builds on the models above
+    from .net import state  # late import: state builds on the models above
 
     p = config_path(path)
     with open(p, "rb") as f:

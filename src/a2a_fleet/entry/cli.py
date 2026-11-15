@@ -15,8 +15,8 @@ from typing import Any
 
 import httpx
 
-from .auth import hash_token, new_token
-from .config import INIT_TEMPLATE, config_path, load_config, toml_str
+from ..auth import hash_token, new_token
+from ..config import INIT_TEMPLATE, config_path, load_config, toml_str
 
 
 def _append_token(path: Path, name: str, role: str, forwarder: bool = False) -> str:
@@ -53,7 +53,7 @@ def cmd_token(a: argparse.Namespace) -> None:
 def cmd_serve(a: argparse.Namespace) -> None:
     import uvicorn
 
-    from .app import create_app
+    from ..app import create_app
 
     cfg = load_config(a.config)
     host = a.host or cfg.bind_host
@@ -67,7 +67,7 @@ def cmd_serve(a: argparse.Namespace) -> None:
 
 
 def cmd_audit_verify(a: argparse.Namespace) -> None:
-    from .store import Store
+    from ..core.store import Store
 
     result = Store(Path(load_config(a.config).data_dir) / "fleet.db").verify_audit()
     print(json.dumps(result, indent=2))
@@ -81,7 +81,7 @@ def local_endpoint(a: argparse.Namespace) -> tuple[str, str | None]:
     --url / FLEET_URL / FLEET_TOKEN win. Without them, use this machine's own
     node: its address from the config and the admin token `fleet setup` saved.
     """
-    from . import state
+    from ..net import state
 
     url, token = a.url or os.environ.get("FLEET_URL"), os.environ.get("FLEET_TOKEN")
     path = config_path(a.config)

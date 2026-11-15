@@ -17,13 +17,13 @@ from typing import TYPE_CHECKING, Callable
 
 import httpx
 
-from .config import Config, NotifierConfig
-from .models import Task
+from ..config import Config, NotifierConfig
+from ..models import Task
 
 if TYPE_CHECKING:
-    from .bots import ChatBot
+    from ..bots import ChatBot
 
-log = logging.getLogger("a2a_fleet.notify")
+log = logging.getLogger("a2a_fleet.core.notify")
 
 Notifier = Callable[[NotifierConfig, str, Task, str | None], None]
 NOTIFIERS: dict[str, Notifier] = {}

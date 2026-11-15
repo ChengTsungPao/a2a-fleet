@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any, Iterable
 
-from .models import AuditEvent, Task, TaskStatus
+from ..models import AuditEvent, Task, TaskStatus
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (

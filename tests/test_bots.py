@@ -12,19 +12,19 @@ from urllib.parse import urlencode
 
 import httpx
 import pytest
+from conftest import make_config
 from fastapi.testclient import TestClient
 
 import a2a_fleet.bots.discord
 import a2a_fleet.bots.line
 import a2a_fleet.bots.slack
 import a2a_fleet.bots.telegram  # noqa: F401  (platform modules are loaded on demand; the tests patch them)
-from a2a_fleet import bots, notify
+from a2a_fleet import bots
 from a2a_fleet.app import create_app
 from a2a_fleet.bots import Action, ChatBot, Incoming, register_bot
+from a2a_fleet.core import notify
+from a2a_fleet.core.service import FleetService
 from a2a_fleet.models import DelegationPacket, Task, TaskStatus
-from a2a_fleet.service import FleetService
-
-from conftest import make_config
 
 
 class Recorder:

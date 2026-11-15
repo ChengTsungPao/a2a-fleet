@@ -12,12 +12,12 @@ import asyncio
 import time
 from typing import Any
 
+from ..auth import Principal
+from ..config import Config, PeerConfig
+from ..core.policy import PolicyError
+from ..core.service import FleetService, NotFound
+from ..models import TERMINAL, ApprovalDecision, DelegationPacket, TaskStatus
 from . import link  # noqa: F401  (registers the "mailbox" transport)
-from .auth import Principal
-from .config import Config, PeerConfig
-from .models import TERMINAL, ApprovalDecision, DelegationPacket, TaskStatus
-from .policy import PolicyError
-from .service import FleetService, NotFound
 from .transports import TRANSPORTS, PeerError, PeerTransport
 
 AUTO = "auto"

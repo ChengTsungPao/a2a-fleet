@@ -21,9 +21,9 @@ import sys
 import time
 from pathlib import Path
 
-from . import discovery, state
+from ..config import INIT_TEMPLATE, config_path, load_config, toml_str
+from ..net import discovery, state
 from .cli import _append_token, _call, _client, local_endpoint
-from .config import INIT_TEMPLATE, config_path, load_config, toml_str
 
 MCP_NAME = "fleet"
 

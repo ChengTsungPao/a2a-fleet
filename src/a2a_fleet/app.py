@@ -14,17 +14,17 @@ from mcp.server.transport_security import TransportSecuritySettings
 import pc_remote
 
 from . import __version__
-from .api import build_public_router, build_router
 from .auth import Authenticator, AuthMiddleware, caller
 from .config import Config
-from .conversations import ConversationManager
-from .fleet import Fleet
-from .link import LinkClient
-from .mcp_server import build_mcp
-from .pairing import PairingError, PairingManager
-from .policy import PolicyError
-from .service import Conflict, FleetService, NotFound
-from .transports import PeerError
+from .core.conversations import ConversationManager
+from .core.policy import PolicyError
+from .core.service import Conflict, FleetService, NotFound
+from .entry.api import build_public_router, build_router
+from .entry.mcp_server import build_mcp
+from .net.fleet import Fleet
+from .net.link import LinkClient
+from .net.pairing import PairingError, PairingManager
+from .net.transports import PeerError
 
 WEB_DIR = Path(__file__).parent / "web"
 REMOTE_WEB_DIR = Path(pc_remote.__file__).parent / "web"

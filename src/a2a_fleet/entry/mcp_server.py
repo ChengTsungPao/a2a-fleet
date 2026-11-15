@@ -13,10 +13,10 @@ from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 
-from .auth import caller
-from .conversations import ConversationManager, ConversationSpec
-from .fleet import Fleet
-from .models import DelegationPacket, Task
+from ..auth import caller
+from ..core.conversations import ConversationManager, ConversationSpec
+from ..models import DelegationPacket, Task
+from ..net.fleet import Fleet
 
 INSTRUCTIONS = """\
 Delegate work to coding agents running on the user's other machines.

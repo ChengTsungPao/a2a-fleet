@@ -22,11 +22,11 @@ from typing import Any
 
 import httpx
 
-from .auth import Principal, current_principal
-from .config import PeerConfig, UplinkConfig
+from ..auth import Principal, current_principal
+from ..config import PeerConfig, UplinkConfig
 from .transports import PeerError, PeerTransport, register_transport
 
-log = logging.getLogger("a2a_fleet.link")
+log = logging.getLogger("a2a_fleet.net.link")
 
 ONLINE_WINDOW_S = 45  # a node is "linked" if it polled this recently
 REQUEST_TIMEOUT_S = 60

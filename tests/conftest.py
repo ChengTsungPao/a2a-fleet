@@ -7,11 +7,11 @@ import httpx
 import pytest
 import uvicorn
 
-from a2a_fleet.auth import Principal, hash_token
 from a2a_fleet.app import create_app
+from a2a_fleet.auth import Principal, hash_token
 from a2a_fleet.config import Config, load_config, toml_str
+from a2a_fleet.core.service import FleetService
 from a2a_fleet.models import TERMINAL
-from a2a_fleet.service import FleetService
 
 ADMIN, OPERATOR, VIEWER = "tok-admin", "tok-operator", "tok-viewer"
 PY = sys.executable

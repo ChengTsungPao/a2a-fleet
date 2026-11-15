@@ -7,19 +7,19 @@ import time
 
 import httpx
 import pytest
+from conftest import OPERATOR, PY, make_config, wait_done
 from fastapi.testclient import TestClient
 
-from a2a_fleet import discovery, memory, state
 from a2a_fleet.agents import REGISTRY, load_adapters, resolve_command
 from a2a_fleet.app import create_app
 from a2a_fleet.auth import Principal, hash_token
 from a2a_fleet.config import AgentConfig, Config, MemoryProviderConfig, NotifierConfig, PeerConfig, TokenConfig, load_config
-from a2a_fleet.conversations import STRATEGIES
-from a2a_fleet.mcp_stdio import run as run_bridge
+from a2a_fleet.core import memory
+from a2a_fleet.core.conversations import STRATEGIES
+from a2a_fleet.core.policy import PolicyEngine
+from a2a_fleet.entry.mcp_stdio import run as run_bridge
 from a2a_fleet.models import DelegationPacket, Task, TaskStatus
-from a2a_fleet.policy import PolicyEngine
-
-from conftest import OPERATOR, PY, make_config, wait_done
+from a2a_fleet.net import discovery, state
 
 
 def task_for(agent, **packet):
@@ -88,7 +88,7 @@ def test_a_plugin_adds_an_agent_kind_and_a_turn_strategy(tmp_path, monkeypatch):
     (tmp_path / "my_fleet_plugin.py").write_text('''
 import sys
 from a2a_fleet.agents import AgentAdapter, AgentResult, Invocation, register
-from a2a_fleet.conversations import register_strategy
+from a2a_fleet.core.conversations import register_strategy
 
 @register("shout")
 class Shout(AgentAdapter):
@@ -271,7 +271,7 @@ def test_only_zerotier_interfaces_are_scanned(monkeypatch):
 def test_bridge_loop_reads_lines_and_writes_answers(tmp_path, monkeypatch):
     app = create_app(make_config(tmp_path))
     with TestClient(app) as client:
-        monkeypatch.setattr("a2a_fleet.mcp_stdio.httpx.Client", lambda **kw: _Relay(client, kw["headers"]))
+        monkeypatch.setattr("a2a_fleet.entry.mcp_stdio.httpx.Client", lambda **kw: _Relay(client, kw["headers"]))
         stdin = io.StringIO(json.dumps({"jsonrpc": "2.0", "id": 7, "method": "tools/list"}) + "\n\n"
                             + json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
         stdout = io.StringIO()

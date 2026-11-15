@@ -1,12 +1,11 @@
 import time
 
 import pytest
+from conftest import ADMIN, OPERATOR, PY, VIEWER, make_config
 from fastapi.testclient import TestClient
 
 from a2a_fleet.app import create_app
-from a2a_fleet.conversations import Conversation, Participant
-
-from conftest import ADMIN, OPERATOR, PY, VIEWER, make_config
+from a2a_fleet.core.conversations import Conversation, Participant
 
 # Stand-ins for real agents: each reads its prompt on stdin and prints a reply.
 AGENTS = {
