@@ -1,0 +1,29 @@
+[project]
+name = "a2a-fleet"
+version = "0.1.0"
+description = "Governed agent-to-agent delegation across your own machines (MCP + REST + mobile PWA)."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "mcp>=1.12",
+    "httpx>=0.27",
+    "pydantic>=2.7",
+]
+
+[project.scripts]
+fleet = "a2a_fleet.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/a2a_fleet"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,161 @@
+import sqlite3
+import time
+
+import pytest
+
+from a2a_fleet.auth import Principal
+from a2a_fleet.models import ApprovalDecision, DelegationPacket, TaskStatus
+from a2a_fleet.policy import PolicyError
+from a2a_fleet.service import Conflict, FleetService
+
+from conftest import wait_done, wait_status
+
+
+def P(**kw):
+    kw.setdefault("agent", "echo")
+    return DelegationPacket(**kw)
+
+
+def test_runs_task_and_returns_summary(svc, operator):
+    t = wait_done(svc, svc.submit(P(instruction="hello 世界"), operator).id)
+    assert t.status is TaskStatus.SUCCEEDED
+    assert t.summary == "HELLO 世界"
+    assert t.exit_code == 0
+    chunk = svc.read_log(t.id)
+    assert "HELLO" in chunk.text and chunk.eof
+
+
+def test_failed_agent(svc, operator):
+    t = wait_done(svc, svc.submit(P(agent="fail", instruction="x"), operator).id)
+    assert t.status is TaskStatus.FAILED and t.exit_code == 3 and "boom" in t.summary
+
+
+def test_memory_ref_is_resolved_on_the_executing_node(svc, operator):
+    t = wait_done(svc, svc.submit(P(instruction="go", memory_ref="mem://proj/spec"), operator).id)
+    assert "THE SPEC SAYS HELLO" in t.summary
+
+
+def test_bad_memory_ref_fails_the_task(svc, operator):
+    t = wait_done(svc, svc.submit(P(instruction="go", memory_ref="mem://proj/missing"), operator).id)
+    assert t.status is TaskStatus.FAILED and "memory not found" in t.error
+
+
+def test_workdir_outside_allowlist_is_refused(svc, operator, tmp_path):
+    with pytest.raises(PolicyError, match="outside allowed_workdirs"):
+        svc.submit(P(instruction="x", workdir=str(tmp_path)), operator)
+
+
+def test_unknown_agent_is_refused(svc, operator):
+    with pytest.raises(PolicyError, match="unknown agent"):
+        svc.submit(P(agent="nope", instruction="x"), operator)
+
+
+def test_viewer_cannot_run(svc):
+    with pytest.raises(PermissionError):
+        svc.submit(P(instruction="x"), Principal("watcher", "viewer"))
+
+
+def test_policy_deny(svc, operator):
+    t = svc.submit(P(instruction="print the SECRET"), operator)
+    assert t.status is TaskStatus.REJECTED and t.policy_rule == "no-secrets"
+
+
+def test_approval_flow(svc, operator, admin):
+    t = svc.submit(P(instruction="deploy it"), operator)
+    assert t.status is TaskStatus.PENDING_APPROVAL
+    with pytest.raises(PermissionError):  # operators have no approve scope
+        svc.decide(t.id, ApprovalDecision(decision="approve"), operator)
+    svc.decide(t.id, ApprovalDecision(decision="approve"), admin)
+    done = wait_done(svc, t.id)
+    assert done.status is TaskStatus.SUCCEEDED and done.approval.decided_by == "admin"
+    with pytest.raises(Conflict):  # a decision is accepted exactly once
+        svc.decide(t.id, ApprovalDecision(decision="approve"), admin)
+
+
+def test_rejection(svc, operator, admin):
+    t = svc.submit(P(instruction="deploy it"), operator)
+    t = svc.decide(t.id, ApprovalDecision(decision="reject", reason="not today"), admin)
+    assert t.status is TaskStatus.REJECTED and "not today" in t.error
+
+
+def test_no_self_approval(svc, admin):
+    t = svc.submit(P(instruction="deploy it"), admin)
+    with pytest.raises(PermissionError, match="own task"):
+        svc.decide(t.id, ApprovalDecision(decision="approve"), admin)
+
+
+def test_approval_expires(svc, operator):
+    t = svc.submit(P(instruction="deploy it"), operator)
+    svc.sweep(now=time.time() + svc.cfg.policy.approval_ttl_s + 1)
+    assert svc.get(t.id).status is TaskStatus.EXPIRED
+
+
+def test_cancel_running_task_kills_it(svc, operator):
+    t = svc.submit(P(agent="sleep", instruction="x"), operator)
+    wait_status(svc, t.id, TaskStatus.RUNNING)
+    svc.cancel(t.id, operator)
+    assert wait_done(svc, t.id).status is TaskStatus.CANCELLED
+
+
+def test_only_requester_or_admin_can_cancel(svc, operator, admin):
+    t = svc.submit(P(agent="sleep", instruction="x"), operator)
+    with pytest.raises(PermissionError):
+        svc.cancel(t.id, Principal("other", "operator"))
+    svc.cancel(t.id, admin)
+    assert wait_done(svc, t.id).status is TaskStatus.CANCELLED
+
+
+def test_timeout(svc, operator):
+    t = svc.submit(P(agent="sleep", instruction="x", timeout_s=1), operator)
+    assert wait_done(svc, t.id).status is TaskStatus.TIMED_OUT
+
+
+def test_idempotency_key_returns_same_task(svc, operator):
+    a = svc.submit(P(instruction="x", idempotency_key="k1"), operator)
+    b = svc.submit(P(instruction="x", idempotency_key="k1"), operator)
+    assert a.id == b.id and len(svc.list()) == 1
+
+
+def test_action_agent_runs_only_whitelisted_names(svc, operator):
+    ok = wait_done(svc, svc.submit(P(agent="action", instruction="hello"), operator).id)
+    assert ok.status is TaskStatus.SUCCEEDED and "hi from action" in ok.summary
+    bad = wait_done(svc, svc.submit(P(agent="action", instruction="calc.exe"), operator).id)
+    assert bad.status is TaskStatus.FAILED and "unknown action" in bad.error
+
+
+def test_queue_respects_concurrency_limit(svc, operator):
+    ids = [svc.submit(P(agent="sleep", instruction="x"), operator).id for _ in range(3)]
+    wait_status(svc, ids[1], TaskStatus.RUNNING)
+    time.sleep(0.3)
+    assert svc.get(ids[2]).status is TaskStatus.QUEUED
+    for i in ids:
+        svc.cancel(i, operator)
+    assert all(wait_done(svc, i).status is TaskStatus.CANCELLED for i in ids)
+
+
+def test_running_tasks_are_marked_interrupted_after_restart(cfg, operator):
+    s = FleetService(cfg)
+    t = s.submit(P(instruction="x"), operator)  # never started: no workers
+    task = s.get(t.id)
+    task.status = TaskStatus.RUNNING
+    s.store.save_task(task)
+    s.store.close()
+    s2 = FleetService(cfg)
+    s2.start()
+    try:
+        assert s2.get(t.id).status is TaskStatus.INTERRUPTED
+    finally:
+        s2.stop()
+
+
+def test_audit_chain_detects_tampering(svc, operator, cfg):
+    wait_done(svc, svc.submit(P(instruction="hello"), operator).id)
+    result = svc.store.verify_audit()
+    assert result["ok"] and result["events"] >= 4
+    actions = [e.action for e in svc.store.list_audit()]
+    assert {"task.submitted", "task.started", "task.finished"} <= set(actions)
+    db = sqlite3.connect(cfg.data_dir / "fleet.db")
+    db.execute("UPDATE audit SET actor='mallory' WHERE action='task.submitted'")
+    db.commit()
+    db.close()
+    assert svc.store.verify_audit()["ok"] is False

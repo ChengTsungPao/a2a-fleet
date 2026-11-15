@@ -1,0 +1,10 @@
+{
+  "name": "Fleet",
+  "short_name": "Fleet",
+  "description": "Delegate, approve and watch agent tasks across your machines.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#11161b",
+  "theme_color": "#0f6d6a",
+  "icons": [{ "src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
