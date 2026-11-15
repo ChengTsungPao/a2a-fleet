@@ -1,0 +1,12 @@
+# Add this to an edge machine's fleet.toml to connect it to the cloud hub.
+# The edge only makes outbound HTTPS requests: no open port, works behind NAT.
+#
+# On the hub, create the edge's token (its name must equal this node's node_name):
+#   fleet token new --name desktop --role operator --forwarder
+# and put the printed token in the HUB_TOKEN environment variable here.
+
+[[uplinks]]
+name = "hub"                          # the hub's node_name
+url = "https://fleet.example.com"
+token_env = "HUB_TOKEN"
+role = "operator"                     # ceiling for anything the hub asks this machine to do

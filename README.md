@@ -1,500 +1,464 @@
 # a2a-fleet
 
-讓一台電腦上的 agent（Claude Code、Codex、手機、語音助理）把工作派給你其他電腦上的 agent，並且**每一次派工都有政策、審批與稽核紀錄**。
+讓你自己的電腦、手機與（之後的）雲端上的 AI agent 互相溝通與派工，並且**每一次都有政策、審批與稽核紀錄**。
 
-每台機器跑一個 `fleet` daemon。它同時提供三個入口，背後是同一套核心：
+每台機器跑一個 `fleet` daemon。在任何一台的 Claude Code、Codex 或 Antigravity 裡，都可以直接問另一台電腦上的 agent、把工作派過去，或讓幾個 agent 開一個討論室自己談出結論。
 
-| 入口 | 給誰用 | 位置 |
+- 想知道**有哪些功能**：看下面的[功能地圖](#功能地圖)。
+- 想**裝起來用**：從[安裝與配對](#2-安裝與配對)開始，大約五個指令。
+- 想**讀懂或修改程式**：看 [ARCHITECTURE.md](ARCHITECTURE.md)；協作規則在 [AGENTS.md](AGENTS.md)。
+
+## 功能地圖
+
+每個框是一塊功能。實線框是已實作，虛線框是尚未建立。
+
+```mermaid
+flowchart TB
+  subgraph ENTRY["① 入口 · 從哪裡進來"]
+    direction LR
+    E1["MCP<br/>Claude Code · Codex · Antigravity<br/>（HTTP 或 stdio 橋接）"]
+    E2["CLI<br/>fleet ask · run · pair"]
+    E3["Web UI<br/>電腦版面 · 手機版面"]
+    E4["REST API<br/>捷徑 · 腳本"]
+  end
+  subgraph TALK["② 溝通 · agent 之間做什麼"]
+    direction LR
+    T1["派工<br/>start_task → 摘要 + session"]
+    T2["直接對話<br/>ask_agent，thread 有記憶"]
+    T3["多方討論 Rooms<br/>輪流發言、人可插話"]
+  end
+  subgraph GOV["③ 治理 · 每個請求依序經過 1 → 4，全程寫入稽核鏈"]
+    direction LR
+    G1["1 身分與角色<br/>viewer · operator · admin"]
+    G2["2 硬限制<br/>agent、目錄白名單"]
+    G3["3 政策規則<br/>allow · deny · 需審批"]
+    G4["4 人工審批<br/>UI · CLI · 聊天機器人<br/>Telegram · LINE · Slack"]
+    G5[("稽核鏈<br/>可驗證是否被竄改")]
+  end
+  subgraph RUN["④ 執行 · 在哪台跑、用誰跑"]
+    direction LR
+    R1["自動派工<br/>標籤 + 負載"]
+    R2["Agent adapter<br/>claude · codex · antigravity<br/>command · action"]
+    R3["記憶參照<br/>mem://… 由執行端拉"]
+    R4["用量計量<br/>誰用了多少"]
+  end
+  subgraph NET["⑤ 連線 · 機器怎麼加入與互通"]
+    direction LR
+    N1["安裝與設定<br/>install · fleet setup"]
+    N2["探索<br/>掃 ZeroTier 子網"]
+    N3["配對<br/>一次性配對碼"]
+    N4["HTTP peer<br/>內網直連"]
+    N5["反向通道<br/>NAT 後主動連出"]
+  end
+  subgraph PC["⑥ 電腦控制 pc_remote · 可獨立"]
+    direction LR
+    P1["狀態"]
+    P2["白名單動作"]
+    P3["剪貼簿"]
+    P4["檔案"]
+    P5["螢幕截圖"]
+    P6["媒體鍵 · 電源"]
+  end
+  subgraph CLOUD["⑦ 雲端 hub · AWS（尚未建立）"]
+    direction LR
+    C1["階段 1：單機 + SQLite<br/>映像檔已備妥"]
+    C2["階段 2 以上：受管服務<br/>尚無程式碼"]
+  end
+  ENTRY --> TALK --> GOV --> RUN --> NET
+  ENTRY -- "Web UI" --> PC
+  PC -. "操作同樣寫入稽核鏈" .-> GOV
+  NET -. "之後" .-> CLOUD
+  classDef planned stroke-dasharray: 5 4
+  class CLOUD,C1,C2 planned
+```
+
+| 原始構想 | 在這裡是什麼 | 狀態 |
 |---|---|---|
-| MCP（Streamable HTTP） | Claude Code / Codex 等 agent 自己判斷何時委派 | `/mcp` |
-| REST API | 手機捷徑、語音 agent manager、腳本、其他節點 | `/api/v1` |
-| Web UI（PWA） | 人：派工、看結果、審批、查稽核 | `/` |
+| 0 地打地 | 派工；不同 harness 在各自的 terminal 直接對話；多 agent 討論室 | 已實作 |
+| 1 手機操作 | 網頁派工、審批（電腦與手機版面）；獨立的 `pc_remote` 控制電腦；聊天機器人通知與審批（Telegram、LINE、Slack、Discord） | 已實作（網頁版；App 未做） |
+| 2 算力市集 | 改成私有算力池：標籤、自動挑機器、用量計量 | 已實作（不含公開市集與金流） |
+| 3 雲地 A2A | 地端主動連出的反向通道；對話可跨雲地並等待離線節點；AWS 分階段 | 通道與映像檔已實作，AWS 尚未建立 |
 
-<p><img src="docs/img/fleet.png" width="260" alt="手機版 Fleet 頁"> <img src="docs/img/tasks.png" width="260" alt="手機版 Tasks 頁"></p>
+## 畫面
+
+電腦與手機是同一套頁面的兩種版面，功能相同。
+
+**電腦**
+
+![Fleet 頁：節點、雲端佔位、配對碼、用量](docs/img/desktop-fleet.png)
+
+![三個不同 harness 在兩台機器上的討論](docs/img/desktop-room.png)
+
+![任務詳情：左邊結果、右邊 log](docs/img/desktop-task.png)
+
+![PC Remote 狀態頁](docs/img/desktop-remote.png)
+
+**手機**
+
+<p>
+<img src="docs/img/phone-pair.png" width="230" alt="手機上顯示配對碼">
+<img src="docs/img/phone-room.png" width="230" alt="手機上的討論室">
+<img src="docs/img/direct-line.png" width="230" alt="Harness 之間的直接對話">
+<img src="docs/img/phone-remote.png" width="230" alt="手機上的 PC Remote">
+<img src="docs/img/remote-controls.png" width="230" alt="PC Remote 控制頁">
+</p>
 
 ## 目錄
 
 1. [它解決什麼問題](#1-它解決什麼問題)
-2. [快速開始](#2-快速開始)
-3. [系統架構](#3-系統架構)
-4. [後端設計](#4-後端設計)
-5. [治理與安全模型](#5-治理與安全模型)
-6. [前端設計](#6-前端設計)
-7. [UI / UX 設計](#7-ui--ux-設計)
-8. [擴充點](#8-擴充點)
-9. [設定檔參考](#9-設定檔參考)
-10. [需求對照與現況](#10-需求對照與現況)
-11. [路線圖](#11-路線圖)
-12. [開發與測試](#12-開發與測試)
+2. [安裝與配對](#2-安裝與配對)
+3. [把 harness 接上來](#3-把-harness-接上來)
+4. [日常使用](#4-日常使用)
+5. [Harness 之間直接對話](#5-harness-之間直接對話)
+6. [Agent 討論室（Rooms）](#6-agent-討論室rooms)
+7. [限制與注意事項](#7-限制與注意事項)
+8. [設定檔參考](#8-設定檔參考)
+9. [需求對照與驗證範圍](#9-需求對照與驗證範圍)
+10. [路線圖](#10-路線圖)
+11. [開發與測試](#11-開發與測試)
 
 ---
 
 ## 1. 它解決什麼問題
 
-桌機上的 agent 想把重活丟給筆電或 GPU 機，但現有做法各有缺口：
+- **遠端 shell**（`ssh host cmd`）會把所有輸出灌回主 agent 的 context。這裡是**委派**：對方節點啟動自己的 agent，只回摘要與 `session_id`，長 log 留在執行節點。
+- **同步的 MCP 工具**會撞到 tool timeout。這裡全部非同步：立刻回傳，之後短暫等待或輪詢。
+- **不同 harness 各自為政**。這裡任何 harness 都用同一組工具，Claude Code 可以問另一台的 Codex，反過來也行。
+- **多數工具不管誰批准了什麼**。這裡每個請求都經過身分 → 硬限制 → 政策 → 人工審批，並寫入雜湊鏈稽核紀錄。對話的每一輪、手機的每一個操作也一樣。
 
-- **遠端 shell**（`ssh host cmd`）：主 agent 要吃進所有輸出，context 很快被 log 塞滿。
-- **同步的 MCP 工具**：長任務會撞到 MCP tool timeout。
-- **多數委派工具**：只管「讓 agent 做更多」，不管「誰在哪台機器做了什麼、誰批准的」。
+## 2. 安裝與配對
 
-a2a-fleet 的做法：
+前提：兩台電腦都加入同一個 [ZeroTier](https://www.zerotier.com/) 網路。要在某台跑哪個 agent，那台就要裝好並登入該 CLI（`claude`、`codex`、`agy`）。
 
-- **委派而不是遠端執行**：對方節點啟動自己的 headless agent，主 agent 只收到**摘要與 `session_id`**，長 log 留在執行節點，需要時才分段拉。
-- **全部非同步**：`start_task` 立刻回傳，之後輪詢；沒有任何一個呼叫會等到逾時。
-- **只傳指令與記憶參照**：派工封包帶 `memory_ref`（`mem://namespace/key`），由執行節點自己去記憶庫拉上下文，不搬整串對話。
-- **治理層內建**：每個請求都經過身分 → 硬限制 → 政策規則 →（需要時）人工審批，全程寫入雜湊鏈稽核紀錄。
+### 2.1 每台電腦：安裝
 
-## 2. 快速開始
-
-需求：Python 3.11 以上、[uv](https://docs.astral.sh/uv/)；要跑哪個 agent，該節點就要裝好並登入該 CLI（`claude`、`codex`）。
-
-### 2.1 在「被派工」的機器（例：筆電）
+```powershell
+# Windows
+gh repo clone ChengTsungPao/a2a-fleet; cd a2a-fleet; .\install.ps1
+```
 
 ```bash
-git clone https://github.com/ChengTsungPao/a2a-fleet && cd a2a-fleet
-uv sync
-
-# 產生設定檔與 admin token（只顯示一次）。--bind 填這台的 overlay IP（ZeroTier / Tailscale）
-uv run fleet init --node-name win-laptop --bind 10.147.0.2 --workdir C:/Project
-
-# 給桌機一個 token：operator 可派工不可審批；--forwarder 讓它能轉述原始呼叫者
-uv run fleet token new --name desktop --role operator --forwarder
-
-uv run fleet serve
+# macOS / Linux
+gh repo clone ChengTsungPao/a2a-fleet && cd a2a-fleet && ./install.sh
 ```
 
-設定檔預設在 `~/.a2a-fleet/fleet.toml`，可用 `--config` 或 `FLEET_CONFIG` 指定。
+安裝程式會：裝 [uv](https://docs.astral.sh/uv/)（若沒有）→ 安裝 `fleet` 與 `pc-remote` 指令 → 執行 `fleet setup`。`fleet setup` 會自動：
 
-### 2.2 在「派工」的機器（例：桌機）
+- 找到這台的 ZeroTier 位址並只在那個位址上提供服務；
+- 建立工作目錄（預設 `~/fleet-work`，agent 只能在這裡面工作）；
+- 寫好設定檔 `~/.a2a-fleet/fleet.toml`；
+- 產生 admin token，印出一次，並存在本機讓 `fleet` 指令免設定。
 
-**方式 A：讓 Claude Code 直接連筆電的 MCP**（最簡單）
+接著開一個新的 terminal：
+
+```bash
+fleet serve          # 啟動節點
+fleet autostart      # 選用：之後登入時自動啟動
+```
+
+### 2.2 配對兩台電腦
+
+在**已經在跑的那台**（例如桌機）：
+
+```bash
+fleet pair
+#   Pairing code:  482-913
+#   On the other computer run:  fleet pair 482-913
+```
+
+在**新的那台**（例如筆電）：
+
+```bash
+fleet pair 482-913
+#   Found 'desktop' at http://10.147.0.1:8765
+#   Paired with 'desktop'.
+```
+
+就這樣。新電腦會在 ZeroTier 內網自己找到正在顯示配對碼的那台，雙方交換 token，**不用重啟、不用複製 token、不用改設定檔**。之後：
+
+```bash
+fleet nodes                      # 兩台都會列出來
+fleet ask "你那邊的 GPU 在忙嗎？" --node desktop --agent claude
+```
+
+也可以在網頁上做：Fleet 頁 →「Pair a computer」→ 一邊按「Show a code here」，另一邊按「Enter a code from the other computer」→「Find computers」。
+
+其他相關指令：
+
+```bash
+fleet discover                   # 列出 ZeroTier 內網上的 fleet 節點
+fleet pair 482-913 --host 10.147.0.1   # 不靠探索，直接指定對方位址（Tailscale 或不同 port 時用）
+fleet pair --role viewer         # 對方在這台只能看，不能派工（預設 operator）
+fleet unpair laptop              # 取消配對（兩邊各做一次）
+```
+
+配對碼是六位數、只能用一次、10 分鐘內有效、錯 5 次就失效。**目前配對只支援 ZeroTier 內網，不支援經雲端配對。**
+
+### 2.3 升級
+
+```bash
+# 先停止節點（Ctrl+C 或結束背景程序），再：
+cd a2a-fleet && git pull && ./install.ps1     # 或 ./install.sh
+```
+
+設定與配對資料都會保留。
+
+## 3. 把 harness 接上來
+
+每個 harness 連到**自己這台**的節點，由節點轉送到其他機器。
+
+```bash
+fleet connect claude         # Claude Code
+fleet connect codex          # Codex
+fleet connect antigravity    # Antigravity（指令是 agy）
+fleet connect <其他名稱>     # 印出通用的 stdio 設定，貼進該 harness 的 MCP 設定
+```
+
+`fleet connect` 會發一個以該 harness 命名的 token（角色 operator，可派工、不可審批），並執行該 harness 自己的 MCP 註冊指令。加 `--print` 只顯示會執行什麼。
+
+各 harness 的支援與驗證狀況：
+
+| Harness | 當發話方（接 MCP） | 當回答方（被派工、被問） | 驗證 |
+|---|---|---|---|
+| Claude Code | HTTP MCP | `kind = "claude"` | 兩個方向都實測過 |
+| Codex | stdio 橋接（也支援 HTTP） | `kind = "codex"` | 兩個方向都實測過（發話用 stdio） |
+| Antigravity（`agy`） | HTTP MCP 與 stdio 橋接 | `kind = "antigravity"` | 兩個方向都實測過，含 thread 接續與三方討論 |
+| Hermes | stdio 橋接 | 未設定 | 只驗證到連線並列出 14 個工具，沒有實際呼叫 |
+| 其他支援 MCP 的 harness | stdio 橋接 | `kind = "command"`（要能從 stdin 讀 prompt） | 未實測 |
+
+手動設定時的參考：
 
 ```json
-{
-  "mcpServers": {
-    "laptop": {
-      "type": "http",
-      "url": "http://10.147.0.2:8765/mcp",
-      "headers": { "Authorization": "Bearer ${LAPTOP_TOKEN}" }
-    }
-  }
-}
+// Claude Code（Streamable HTTP）
+{ "mcpServers": { "fleet": { "type": "http", "url": "http://10.147.0.1:8765/mcp",
+    "headers": { "Authorization": "Bearer ${FLEET_TOKEN}" } } } }
 ```
 
-之後在 Claude Code 裡說「把補測試這件事丟給筆電做」，它會自己呼叫 `start_task` → `wait_task` → 讀摘要。
+```json
+// 任何支援 stdio MCP 的 harness
+{ "mcpServers": { "fleet": { "command": "fleet", "args": ["--url", "http://10.147.0.1:8765", "mcp-stdio"],
+    "env": { "FLEET_TOKEN": "flt_..." } } } }
+```
 
-**方式 B：桌機也跑一個節點，把筆電設為 peer**（一個入口管整個 fleet）
+`fleet mcp-stdio` 不含任何邏輯，只把 stdin 的每一行 JSON-RPC 轉給節點的 `/mcp`，所以工具、權限、稽核都在節點上，所有 harness 行為一致。
 
-在桌機的 `fleet.toml` 加上：
+要讓某個 harness 當**回答方**，在那台的 `fleet.toml` 加上對應的 agent（`claude` 與 `codex` 預設已有）：
 
 ```toml
-[[peers]]
-name = "win-laptop"
-url = "http://10.147.0.2:8765"
-token_env = "LAPTOP_TOKEN"   # 環境變數名稱，值是 2.1 產生的 desktop token
+[agents.antigravity]
+kind = "antigravity"
+# extra_args = ["--mode", "accept-edits"]
 ```
 
-桌機的 MCP、REST、Web UI 就能用 `target_node = "win-laptop"` 派工，並在同一個畫面看到所有節點。
+## 4. 日常使用
 
-### 2.3 命令列
+### 4.1 在 harness 裡
+
+接上之後直接用自然語言，harness 會自己呼叫工具：
+
+- 「問筆電上的 codex，這個 repo 的測試怎麼跑」→ `ask_agent`
+- 「把補測試這件事丟給筆電做」→ `start_task` → `wait_task`
+- 「讓桌機的 claude 和筆電的 codex 討論 API 的重試策略，六輪內給我結論」→ `start_conversation`
+
+### 4.2 在 terminal
+
+在裝好的那台上，`fleet` 指令不需要任何環境變數。
 
 ```bash
-export FLEET_URL=http://127.0.0.1:8765 FLEET_TOKEN=flt_...
-
-fleet nodes                                           # 節點與可用 agent
-fleet run "依規格補完測試" --node win-laptop --mem mem://project-x/api-spec --wait
-fleet run "接著把 lint 也修掉" --node win-laptop --resume <session_id> --wait
-fleet ls --node win-laptop                            # 任務列表
-fleet log <task_id> --node win-laptop -f              # 追 log
-fleet cancel <task_id> --node win-laptop
-fleet approve <task_id>        /  fleet reject <task_id> --reason "..."
-fleet audit-verify                                    # 驗證稽核鏈
+fleet nodes                                                  # 節點與可用 agent
+fleet ask "這個 repo 的測試怎麼跑？" --node laptop --agent codex   # 直接問另一台的 agent
+fleet ask "那幫我跑一次" --thread c_1e8d9eabc828             # 接續同一段對話
+fleet run "依規格補完測試" --node laptop --mem mem://project-x/api-spec --wait
+fleet run "跑訓練" --node auto --agent claude                # 讓 fleet 挑機器
+fleet ls --node laptop    /  fleet log <task_id> -f     /  fleet cancel <task_id>
+fleet approve <task_id>   /  fleet reject <task_id> --reason "..."
+fleet audit-verify                                           # 驗證稽核鏈
 ```
 
-### 2.4 手機
+要從別台機器操作某個節點：設 `FLEET_URL` 與 `FLEET_TOKEN`。
 
-用手機瀏覽器開 `http://<overlay IP>:8765/`，貼上 token，再「加到主畫面」即成為全螢幕 App。固定動作可用 HTTP Shortcuts 之類的工具打 `POST /api/v1/quick/<動作名>`。
+### 4.3 在瀏覽器（電腦或手機）
 
-## 3. 系統架構
+開 `http://<這台的 ZeroTier 位址>:8765/`，貼上 token 登入。
+
+| 分頁 | 做什麼 |
+|---|---|
+| Fleet | 看每台機器的狀態與用量、配對新電腦、一鍵動作、進入電腦控制 |
+| Rooms | 看 agent 之間的對話、開新的討論室、自己插話 |
+| Tasks | 看任務的結果與即時 log、接續 session、取消 |
+| Approvals | 批准或拒絕等待中的任務 |
+| Audit | 查誰做了什麼，並驗證紀錄沒被改過 |
+
+電腦上是左側欄加寬版面（任務的 log 在結果旁邊，Ctrl+Enter 送出）；手機上是底部分頁，可「加到主畫面」當成 App。
+
+### 4.4 控制電腦（PC Remote）
+
+`http://<位址>:8765/remote/`，或在 Fleet 頁點「Control this PC →」。預設只開放唯讀的狀態頁；其他功能要在那台的設定檔打開：
+
+```toml
+[remote]
+features = ["status", "actions", "clipboard", "files", "screenshot", "media", "power"]
+file_roots = ["C:/Users/me/Documents"]
+inbox_dir = "C:/Users/me/Downloads/from-phone"
+power = ["lock", "sleep"]
+[remote.actions]
+gpu = ["nvidia-smi"]
+```
+
+也可以不裝 fleet 單獨跑：`PC_REMOTE_TOKEN=... pc-remote serve --host <ZeroTier 位址>`。
+
+### 4.5 用聊天機器人通知與審批
+
+任務完成或需要審批時推播到聊天軟體；開啟 `approve` 後，審批請求下方會有 Approve / Reject 按鈕。
+
+| 平台 | 通知 | 按鈕審批 | 條件 |
+|---|---|---|---|
+| Telegram | 有 | 有 | 不需要公開網址（節點主動去問 Telegram） |
+| LINE | 有 | 有 | 按鈕需要節點有公開的 HTTPS 網址，並在 LINE Developers 把 Webhook URL 設成 `https://<你的網址>/bots/<名稱>/webhook` |
+| Slack | 有 | 有 | 同上，設在 Slack app 的 Interactivity Request URL |
+| Discord | 有 | 沒有，只附連結 | 用頻道的 webhook URL |
+
+```toml
+default_callbacks = ["line"]        # 這行放在檔案最上面的區塊：每個任務都通知
+
+[notifiers.line]
+kind = "line"
+bot_token_env = "LINE_CHANNEL_ACCESS_TOKEN"
+secret_env = "LINE_CHANNEL_SECRET"  # 用來驗證 LINE 送來的 webhook
+chat_id = "U1234567890abcdef"       # 你的 LINE userId
+approve = true
+
+[notifiers.tg]
+kind = "telegram"
+bot_token_env = "FLEET_TELEGRAM_TOKEN"
+chat_id = "123456"
+approve = true
+```
+
+只有白名單裡的人按下才算數（預設就是 `chat_id`；可用 `allow = [...]` 另外指定），決定會以 `line:line`、`telegram:tg` 這樣的身分記入稽核。也可以直接打字：`pending`、`approve <task id>`、`reject <task id>`。
+
+目前在只有 ZeroTier 的環境下，LINE 與 Slack 可以**通知**但按鈕收不到（平台連不進內網）；要用按鈕請用 Telegram，或等雲端 hub 建好。
+
+## 5. Harness 之間直接對話
+
+你在桌機的 Claude Code 裡，想問筆電上的 Codex 一件事，再根據回答追問。這就是 **direct line**：
 
 ```mermaid
-flowchart LR
-  subgraph Desktop["桌機 node"]
-    CC["Claude Code / Codex<br/>(MCP client)"]
-    DA["fleet daemon"]
-  end
-  Phone["手機 PWA / 捷徑 / 語音"]
-  subgraph Laptop["筆電 node"]
-    LA["fleet daemon"]
-    AG["headless agent<br/>claude -p / codex exec"]
-    MEM[("記憶庫")]
-  end
-  CC -- "MCP /mcp" --> DA
-  Phone -- "REST /api/v1 + Web UI" --> DA
-  DA -- "PeerTransport (overlay 上的 REST)" --> LA
-  CC -. "也可直連" .-> LA
-  LA --> AG
-  AG -. "memory_ref" .-> MEM
-  LA -- "推播：完成 / 待審批" --> Phone
+sequenceDiagram
+  participant CC as Claude Code（桌機 terminal）
+  participant DA as 桌機 fleet
+  participant LA as 筆電 fleet
+  participant CX as Codex（筆電，headless）
+  CC->>DA: ask_agent(node="win-laptop", agent="codex", message)
+  DA->>LA: 派一個任務（經政策、稽核）
+  LA->>CX: codex exec（prompt 走 stdin）
+  CX-->>LA: 回覆 + session id
+  LA-->>DA: 摘要
+  DA-->>CC: { status: "replied", reply, thread_id }
+  CC->>DA: ask_agent(thread_id, message)
+  Note over LA,CX: 同一個 thread 會 resume 同一個 Codex session，對方記得前文
 ```
-
-單一節點內部分層，上層只依賴下層：
-
-```mermaid
-flowchart TB
-  subgraph Surfaces["入口（薄）"]
-    MCP["mcp_server.py"]
-    REST["api.py"]
-    WEB["web/ (PWA)"]
-    CLI["cli.py"]
-  end
-  AUTH["auth.py：bearer token → Principal（角色、scope）"]
-  FLEET["fleet.py：節點路由（本機或轉送）"]
-  TR["transports.py：PeerTransport 註冊表"]
-  SVC["service.py：FleetService（提交、審批、取消、佇列、執行、清理）"]
-  POL["policy.py"]
-  MEMR["memory.py"]
-  NOT["notify.py"]
-  AD["agents/：AgentAdapter 註冊表"]
-  ST["store.py：SQLite（任務 + 稽核鏈）"]
-  MCP --> AUTH
-  REST --> AUTH
-  WEB --> REST
-  CLI --> REST
-  AUTH --> FLEET
-  FLEET --> SVC
-  FLEET --> TR
-  SVC --> POL
-  SVC --> MEMR
-  SVC --> NOT
-  SVC --> AD
-  SVC --> ST
-```
-
-關鍵決定：**MCP、REST、CLI、Web UI 都不含業務邏輯**，全部經過 `Fleet` → `FleetService`。新增一個入口（例如 Telegram bot、語音）只需要再寫一層薄的轉接。
-
-## 4. 後端設計
-
-### 4.1 模組
-
-| 檔案 | 職責 |
-|---|---|
-| `config.py` | 單一 TOML 設定檔的 schema（pydantic）與 `fleet init` 範本 |
-| `models.py` | `DelegationPacket`、`Task`、`TaskStatus`、`LogChunk`、`AuditEvent` |
-| `auth.py` | Token 雜湊比對、角色與 scope、ASGI 驗證中介層、呼叫者 context |
-| `policy.py` | 硬限制（agent 存在、workdir 白名單）與規則評估 |
-| `service.py` | 本機核心：提交、審批、取消、worker 佇列、子程序執行、逾時、清理 |
-| `agents/` | Agent adapter：把一個任務變成子程序，再把輸出解析成結果 |
-| `memory.py` | `memory_ref` 解析與 provider 註冊表 |
-| `notify.py` | 推播（Telegram、HMAC 簽章 webhook）與 notifier 註冊表 |
-| `store.py` | SQLite：任務文件、雜湊鏈稽核紀錄 |
-| `fleet.py` | 多節點路由：本機處理或經 transport 轉送 |
-| `transports.py` | `PeerTransport` 介面與內建的 `http` 實作 |
-| `api.py` / `mcp_server.py` | REST 與 MCP 兩個入口 |
-| `app.py` | 組裝 ASGI app |
-| `cli.py` | `fleet` 指令（節點管理 + REST client） |
-
-### 4.2 派工封包
-
-```json
-{
-  "target_node": "win-laptop",
-  "agent": "claude",
-  "instruction": "依剛才的規格補完測試",
-  "workdir": "C:\\Project",
-  "memory_ref": ["mem://project-x/api-spec"],
-  "resume_session": null,
-  "callback": ["phone"],
-  "timeout_s": 1800,
-  "idempotency_key": "補測試-2026-11-15",
-  "labels": { "source": "voice" }
-}
-```
-
-| 欄位 | 說明 |
-|---|---|
-| `target_node` | 執行節點；省略代表收到請求的這台 |
-| `agent` | 執行節點上設定的 agent 名稱 |
-| `instruction` | 指令。經 **stdin** 傳給 agent，不經命令列，所以中文、引號、換行都安全 |
-| `workdir` | 執行節點上的工作目錄，必須在該節點的 `allowed_workdirs` 內 |
-| `memory_ref` | 由執行節點解析後放在指令前面 |
-| `resume_session` | 接續先前任務回傳的 `session_id` |
-| `callback` | 完成時要通知的 notifier 名稱（設定在執行節點） |
-| `idempotency_key` | 同一呼叫者重送相同 key 會拿到原任務，不會重跑 |
-| `labels` | 自由標籤，留給上層系統（語音 manager、排程）使用 |
-
-### 4.3 任務狀態機
-
-```mermaid
-stateDiagram-v2
-  [*] --> queued: 政策 allow
-  [*] --> pending_approval: 政策 require_approval
-  [*] --> rejected: 政策 deny
-  pending_approval --> queued: 人工 approve
-  pending_approval --> rejected: 人工 reject
-  pending_approval --> expired: 超過 approval_ttl_s
-  pending_approval --> cancelled
-  queued --> running: worker 取出
-  queued --> cancelled
-  running --> succeeded
-  running --> failed
-  running --> cancelled: 砍掉整個程序樹
-  running --> timed_out
-  running --> interrupted: daemon 重啟
-```
-
-- 審批決定**只接受一次**；重複送出回 `409`。
-- 併發數由 `max_concurrent_tasks` 控制，其餘排隊；daemon 重啟後 `queued` 的任務會重新入列，`running` 的標為 `interrupted`（agent 程序已不在，不假裝它還在跑）。
-- 取消與逾時會砍掉整個程序樹（Windows 用 `taskkill /T /F`，POSIX 用 process group）。
-
-### 4.4 執行細節（Windows 的坑都在這裡處理）
-
-| 問題 | 處理方式 |
-|---|---|
-| `claude` 是 `.cmd` shim，`CreateProcess` 無法直接啟動 | `resolve_command()` 找到後改用 `cmd.exe /d /c <path>` 啟動 |
-| cmd 引號地獄、中文 prompt 壞掉 | prompt 一律走 stdin；命令列只有固定旗標 |
-| 非互動環境 PATH 不同 | 找不到執行檔時明確報錯，並可在 `agents.<name>.command` 填絕對路徑 |
-| 長 log 塞爆呼叫端 | stdout / stderr 直接寫入節點本地檔案；用 offset 分段讀取 |
-| Headless 權限確認卡死 | 權限由**執行節點**自己的 `settings.json` 白名單或 `extra_args` 決定，呼叫端無法指定 |
-
-內建 agent 種類：
-
-| `kind` | 啟動方式 | 結果解析 |
-|---|---|---|
-| `claude` | `claude -p --output-format stream-json --verbose [--resume id]` | 取 `result` 事件的文字、`session_id`、花費 |
-| `codex` | `codex exec [resume id] --json --skip-git-repo-check -` | 取最後一則 `agent_message`、`thread_id` |
-| `command` | 任意從 stdin 讀 prompt 的 CLI（本地 LLM、自訂腳本） | 輸出尾段為摘要，exit code 決定成敗 |
-| `action` | 白名單動作表；`instruction` 只是動作名稱，**不會被當成指令執行** | 同上 |
-
-### 4.5 REST API（`/api/v1`）
-
-所有端點都需要 `Authorization: Bearer <token>`。除了 `/me`、`/node`、`/nodes`，其餘都接受 `?node=`，由收到請求的節點代為轉送。
-
-| 方法與路徑 | Scope | 說明 |
-|---|---|---|
-| `GET /me` | 任意 | 目前 token 的名稱、角色、scope |
-| `GET /node` | read | 本節點資訊（agent、佇列數） |
-| `GET /nodes` | read | 本節點加所有 peer 的狀態 |
-| `POST /tasks` | run | 提交派工封包，回傳任務 |
-| `GET /tasks` | read | 列表；`status`（可重複）、`limit`、`before` |
-| `GET /tasks/{id}` | read | 任務詳情 |
-| `GET /tasks/{id}/log` | read | 分段 log；`offset`（負數表示從尾端）、`limit`、`stream` |
-| `POST /tasks/{id}/cancel` | run | 取消（限提交者本人或 admin） |
-| `POST /tasks/{id}/approval` | approve | `{"decision": "approve" \| "reject", "reason": ""}` |
-| `POST /quick/{name}` | run | 一鍵執行白名單動作 |
-| `GET /audit` | read | 稽核事件；`limit`、`before_seq`、`task_id` |
-| `GET /audit/verify` | read | 驗證雜湊鏈 |
-
-另有不需驗證的 `GET /healthz`。互動式 API 文件在 `/docs`。
-
-錯誤對應：`401` 未驗證、`403` scope 不足或自我審批、`404` 找不到任務或節點、`409` 狀態不允許、`422` 違反硬限制、`502` peer 無法連線。peer 回的錯誤會保留原狀態碼。
-
-### 4.6 MCP 工具（`/mcp`）
 
 | 工具 | 說明 |
 |---|---|
-| `list_nodes` | 節點、是否在線、各自能跑哪些 agent |
-| `start_task` | 派工，立刻回傳 `task_id` |
-| `wait_task` | 最多等 50 秒（低於常見的 MCP 逾時），沒完成就再呼叫一次 |
-| `get_status` | 目前狀態；完成後含 `summary`、`session_id` |
-| `get_log` | 分段讀 log，預設最後 4000 bytes |
-| `cancel_task` | 取消 |
-| `list_tasks` | 最近的任務 |
+| `ask_agent(message, node, agent, thread_id?, workdir?)` | 對另一台的 agent 說一句話。回 `replied`＋`reply`＋`thread_id`；超過約 45 秒還沒答完回 `working` |
+| `get_reply(thread_id)` | `working` 或 `needs_approval` 時再等一次 |
+| `list_conversations()` | 這個節點上的 thread 與 room |
 
-回傳一律是精簡格式（`task_id`、`status`、`summary`、`session_id`…），不含完整任務文件，節省呼叫端的 token。
+重點：
 
-**MCP 沒有審批工具**，這是刻意的：審批是人的動作，只能從 Web UI、CLI 或 REST 進行。
+- **方向不限**。發話方是任何接上 MCP 的 harness；回答方是節點上設定的任何 agent。Claude Code、Codex、Antigravity 互相之間都實測過（見第 3 節的表）。
+- **thread 有記憶**。同一個 `thread_id` 會接續對方的 agent session，只送新訊息。
+- **回答的那一輪就是一個普通任務**，所以政策規則、審批、稽核、取消、log 全部適用。政策要求審批時會回 `needs_approval`。
+- **也能在 UI 上看**。每條 direct line 會出現在 Rooms 分頁，標示發話者是 harness 還是人，人也可以接著打字。
+- **限制**：互動中的 harness 無法被「推播」，所以對方不能主動叫醒你這個 session。對方若要主動發起，是去問你這台節點上的 headless agent（它自己的 harness 也接了 fleet MCP 的話，就能反過來呼叫 `ask_agent`）。
 
-### 4.7 資料儲存
+## 6. Agent 討論室（Rooms）
 
-- `<data_dir>/fleet.db`（SQLite, WAL）
-  - `tasks`：少數索引欄位加一份 JSON 文件。`Task` 加欄位不需要 migration。
-  - `audit`：只增不改，每筆含前一筆的雜湊。
-- `<data_dir>/logs/<task_id>.out|.err`：原始輸出。
-- 超過 `retention_days` 的已結束任務與 log 會被清掉；稽核紀錄不清。
-
-## 5. 治理與安全模型
-
-每個請求依序通過五關：
+讓兩個以上的 agent 自己討論到有結論，例如桌機的 Claude 提案、筆電的 Codex 審查。
 
 ```mermaid
 flowchart LR
-  A["1. 身分<br/>bearer token"] --> B["2. Scope<br/>角色決定能做什麼"]
-  B --> C["3. 硬限制<br/>agent 存在、workdir 在白名單"]
-  C --> D["4. 政策規則<br/>allow / deny / require_approval"]
-  D --> E["5. 人工審批<br/>（需要時）"]
-  E --> F["執行"]
-  A -.-> L[("稽核鏈")]
-  C -.-> L
-  D -.-> L
-  E -.-> L
-  F -.-> L
+  H["人或 harness<br/>start_conversation"] --> O["主持節點的協調器"]
+  O -- "第 1 輪：任務" --> A["claude @ 桌機"]
+  A -- "訊息" --> O
+  O -- "第 2 輪：任務" --> B["codex @ 筆電"]
+  B -- "訊息" --> O
+  O -. "直到有人說 [[DONE]]、達到回合上限、或被停止" .-> O
 ```
 
-| 機制 | 內容 |
-|---|---|
-| Token | 設定檔只存 SHA-256；`fleet token new` 產生時顯示一次 |
-| 角色 | `viewer`（read）、`operator`（read、run）、`admin`（read、run、approve、admin） |
-| 硬限制 | 未知 agent、不存在或不在 `allowed_workdirs` 的目錄，直接拒絕並記入稽核 |
-| 政策規則 | 依序比對 `agents`、`callers`、`workdirs`、`instruction_regex`，第一條命中的生效 |
-| 審批 | 需要 `approve` scope；預設**不能審批自己提交的任務**；超過 `approval_ttl_s` 自動過期 |
-| 稽核鏈 | 每筆事件的雜湊包含前一筆雜湊；竄改任何一筆，`audit/verify` 會指出斷點 |
-| 綁定位址 | 預設 `127.0.0.1`；設成 `0.0.0.0` 時 `fleet serve` 拒絕啟動，除非明確加 `--allow-any-interface` |
-| 跨節點身分 | 轉送時帶上原始呼叫者，對方記為 `desktop>phone`；只有標記 `forwarder` 的 token 能這樣做 |
-| 跨節點權限 | 轉送請求在對方節點的權限**以 peer token 的角色為上限**。桌機的 admin 到了筆電，如果筆電只發給桌機 operator token，就只是 operator |
-| Webhook | 以 `HMAC-SHA256` 簽章（`X-Fleet-Signature`），接收端可驗證來源 |
+- **每一輪是一個任務**：派到該參與者所在的節點，走同樣的政策、審批與稽核。
+- **各自保有 session**：每個參與者只收到上次發言後的新訊息；沒有 session 的 agent（例如本地模型）則收到完整逐字稿。
+- **人可以插話**：在 UI 或用 `post_message` 加一則訊息，並可追加回合重新打開已結束的對話。
+- **結束條件**：有參與者在訊息結尾寫 `[[DONE]]`、達到 `max_turns`、被停止，或某一輪失敗。
+- **可中斷續跑**：每一步都存進 SQLite，每一輪帶冪等鍵。節點重啟後自動接續，不會重跑已完成的回合；參與者的節點離線時會等待（預設最多一小時）而不是失敗。
+- **誰先講**由 `strategy` 決定，目前有 `round_robin`，可註冊新的策略。
 
-**部署時仍需自己做的事**：把服務綁在 overlay IP、用 ZeroTier Flow Rules 或 Tailscale ACL 只開放這個 port；傳輸加密依賴 overlay 網路（服務本身是 HTTP）。
+## 7. 限制與注意事項
 
-**審批的實務安排**：要批准筆電上的任務，請用筆電節點的 admin token 直接開筆電的 Web UI（手機存兩個書籤即可），或讓筆電發給桌機的 token 具備 admin 角色。前者較安全，是建議做法。
+使用前值得知道的事，依影響大小排列。
 
-## 6. 前端設計
+### 7.1 溝通
 
-位置：`src/a2a_fleet/web/`，由 daemon 直接提供靜態檔。
-
-| 檔案 | 內容 |
-|---|---|
-| `index.html` | 外殼：頂列、分頁列、內容區、新增任務按鈕 |
-| `app.js` | 單一 ES module：API client、router、六個畫面 |
-| `style.css` | 設計 token（顏色、字體、間距）→ 版面 → 元件 |
-| `manifest.webmanifest`、`icon.svg` | 可安裝到主畫面 |
-
-技術決定與理由：
-
-| 決定 | 理由 |
-|---|---|
-| 不用框架、沒有 build 步驟 | 節點只需要 Python；`git pull` 後即可用，沒有 node 工具鏈要維護 |
-| Hash routing | 不需要伺服器端的 fallback 路由；通知裡的連結可直接開到某個任務 |
-| 輪詢而非 WebSocket | 手機鎖屏會砍掉長連線；分頁在背景時停止輪詢，回到前景自動續接 |
-| 所有遠端文字用 `textContent` | 任務 log 是不可信輸入，絕不經過 `innerHTML` |
-| Token 存 `localStorage` | 每個節點是獨立 origin；`401` 時自動清除並回登入頁 |
-| 畫面是純函式 `view(render, args, query)` | 新增一頁等於在 `VIEWS` 加一個函式，再加一個分頁連結 |
-
-路由：
-
-| 路由 | 畫面 |
-|---|---|
-| `#/fleet` | 節點總覽、一鍵動作 |
-| `#/tasks` | 跨節點任務列表，可依節點與狀態篩選 |
-| `#/tasks/<id>/<node>` | 任務詳情：指令、結果、即時 log、操作 |
-| `#/approvals` | 待審批佇列 |
-| `#/audit` | 稽核紀錄與鏈驗證結果 |
-| `#/new?node=&agent=&resume=&workdir=` | 新增任務或接續 session |
-
-更新頻率：任務詳情 1.5 秒（僅進行中）、列表與審批 5 秒、節點 10 秒。
-
-Log 呈現：預設把 Claude `stream-json` 與 Codex `--json` 的事件流轉成可讀的行（助理文字、`▸ 工具名稱 參數`），可切換成原始輸出。
-
-## 7. UI / UX 設計
-
-### 7.1 設計原則
-
-1. **手機優先**。主要情境是人不在電腦前：派一件事、收到通知、批准或拒絕。桌面版是同一套版面加寬。
-2. **能用 API 就不看畫面**。不做遠端桌面；介面呈現的是任務與結果，不是另一台電腦的螢幕。
-3. **結果優先於過程**。任務頁先顯示狀態與摘要，log 在下方，細節收合。
-4. **審批要能在十秒內做完**。審批卡片直接顯示「誰、在哪台、哪個目錄、要做什麼、命中哪條規則」，按鈕就在卡片上。
-5. **危險動作要確認，安全動作不囉嗦**。取消與拒絕會確認；送出、批准一鍵完成。
-6. **狀態不只靠顏色**。每個狀態都有文字標籤；進行中另有脈動點（尊重 `prefers-reduced-motion`）。
-
-### 7.2 資訊架構
-
-```
-Fleet（節點）──── 一鍵動作
-Tasks（任務）──── 任務詳情 ──── 接續 session / 再跑一次 / 取消
-Approvals（審批，分頁上有待辦數）
-Audit（稽核）
-＋ New task（任何頁面都在右下角）
-```
-
-- 手機：底部四個分頁，拇指可及；「New task」是右下角的浮動按鈕。
-- 桌面（≥ 900px）：分頁列變成左側欄，內容區置中限寬。
-
-### 7.3 各畫面
-
-| 畫面 | 使用者要回答的問題 | 設計 |
+| 限制 | 影響 | 怎麼辦 |
 |---|---|---|
-| Sign in | 我怎麼進來？ | 單一欄位貼 token，並提示如何產生 |
-| Fleet | 哪些機器活著、在忙嗎？ | 每節點一張卡：在線狀態、執行中／排隊／待審批數、可用 agent、一鍵動作 |
-| Tasks | 最近做了什麼、成功了嗎？ | 指令兩行截斷、狀態標籤、節點與 agent、提交者、時間、摘要預覽 |
-| Task | 結果是什麼？還在跑嗎？ | 狀態 → 指令 → 錯誤或審批提示 → 結果 → 操作 → 細節（收合）→ log |
-| Approvals | 這件事該不該放行？ | 完整指令、提交者、節點、目錄、命中的規則；Approve / Reject |
-| Audit | 紀錄可信嗎？發生過什麼？ | 頂端顯示鏈是否完整；事件依時間倒序，可點回任務 |
-| New task | 我要派什麼給誰？ | 節點、agent、指令三個必要欄位；工作目錄、記憶參照、接續 session、逾時收在 Options |
+| 互動中的 harness session 不能被推播 | 筆電的 Codex 不能主動叫醒你桌機上正在用的 Claude Code 視窗 | 對方要主動發起時，是去問你這台節點上的 headless agent；或你在自己的 session 裡用 `list_conversations` 查看 |
+| 回答方是 headless 的新程序，不是對方螢幕上開著的那個視窗 | 它看不到對方視窗裡的對話 | 訊息要自帶上下文；同一個 thread 之後會記得 |
+| 每一輪要啟動一次 agent 程序 | 每則訊息有數秒到數十秒的延遲 | 需要多步判斷的事才用對話；確定性的指令用白名單動作 |
+| `codex exec` 預設不讓 MCP 工具自動執行 | 非互動的 Codex 呼叫 fleet 工具會被擋 | 加 `--approve-for-me`；互動模式則在 Codex 裡批准 |
+| Antigravity 的非互動模式需要自行授權工具 | `agy` 被派工時若要改檔案，可能卡在權限 | 在該節點的 `[agents.antigravity] extra_args` 設 `--mode` 或權限旗標 |
+| 對話由收到請求的節點主持 | 在桌機開的討論室，要在桌機的 UI 才看得到 | 固定用一台當入口 |
 
-### 7.4 互動細節
+### 7.2 配對與網路
 
-- 指令草稿會自動保存，切走再回來不會遺失；送出後清除。
-- 記住上次選的節點與 agent。
-- 任務完成後可「Continue this session」（帶入 `resume_session`）或「Run again」（帶回原指令）。
-- 送出任務時帶 `idempotency_key`，連點或網路重試不會產生重複任務。
-- 錯誤以底部 toast 顯示伺服器回的原因（例如「a requester cannot approve their own task」）。
-- Log 區只在使用者停在底部時自動捲動，往上看舊內容時不會被拉走。
-
-### 7.5 視覺與無障礙
-
-- 顏色 token 集中在 `:root`，隨系統自動切換深淺色。
-- 觸控目標至少 44px；輸入框字級 16px，避免 iOS 聚焦時放大。
-- 尊重瀏海與手勢列（`env(safe-area-inset-*)`）。
-- 表單欄位都有對應的 `<label>`；鍵盤焦點有明顯外框；toast 使用 `aria-live`。
-- 等寬字只用在 ID、路徑、log。
-
-## 8. 擴充點
-
-所有擴充都是「註冊表 + 設定檔的一個欄位」，不需要改核心。自己的模組列在設定檔的 `plugins`，啟動時會被匯入：
-
-```toml
-plugins = ["my_fleet_plugins"]
-```
-
-| 想加什麼 | 怎麼加 | 設定 |
+| 限制 | 影響 | 怎麼辦 |
 |---|---|---|
-| 新的 agent CLI | 繼承 `AgentAdapter`，`@register("kind")`，實作 `build()` 與 `parse()` | `[agents.<name>] kind = "..."` |
-| 新的記憶庫 | `@register_provider("kind")` 的函式 `(cfg, namespace, key) -> str` | `[[memory]] kind = "..."` |
-| 新的通知管道 | `@register_notifier("kind")` 的函式 | `[notifiers.<name>] kind = "..."` |
-| 新的節點傳輸方式 | 繼承 `PeerTransport`，`@register_transport("kind")`，實作 `request()` | `[[peers]] transport = "..."` |
-| 新的入口（bot、語音） | 呼叫 REST，或在程式內直接使用 `Fleet` | — |
-| 新的 UI 頁面 | 在 `app.js` 的 `VIEWS` 加一個函式 | — |
+| 配對只支援 ZeroTier 內網 | 不能經雲端配對 | 兩台都加入同一個 ZeroTier 網路 |
+| 自動探索只認 ZeroTier 介面 | Tailscale（/32 位址）找不到對方 | `fleet pair <code> --host <ip>` |
+| 探索只問預設 port | 對方用了別的 port 就找不到 | `--port <n>`，或 `--host <ip>:<port>` |
+| 服務本身是 HTTP | 不能直接暴露在公開網路 | 只在 ZeroTier 內用；雲端 hub 要放在 TLS 後面 |
+| `fleet setup` 找不到 ZeroTier 時只聽 `127.0.0.1` | 別台連不到 | 加入 ZeroTier 後改 `bind_host`，或 `fleet setup --bind <ip>` |
+| 筆電闔蓋會睡眠 | 節點離線 | 電源設定改成「闔上蓋子：不做任何動作」；討論室會等它回來 |
 
-範例：加一個本地模型 agent（不必寫程式）
+### 7.3 權限與審批
 
-```toml
-[agents.local-llm]
-kind = "command"
-argv = ["ollama", "run", "qwen2.5-coder"]
-```
+| 限制 | 影響 | 怎麼辦 |
+|---|---|---|
+| 經桌機轉送的請求，在筆電上的權限以筆電發給桌機的 token 為上限 | 桌機的 admin 不能批准筆電上的任務 | 直接開筆電的 UI 審批，或用聊天機器人的按鈕 |
+| 不能批准自己提交的任務；以**原始發起者**判斷，經哪台轉送都一樣（`desktop>phone` 與 `phone` 視為同一人） | 用同一個名字的 token 送出又批准會被擋 | harness 用 `fleet connect` 發的 operator token（名字是 harness 名稱），人用 admin token |
+| 一個 Telegram bot 只能被一個節點輪詢 | 兩個節點都開 `approve` 會互搶 | 每個節點用自己的 bot，或只在一個節點開 |
+| LINE 與 Slack 的按鈕靠平台呼叫節點的 webhook | 只有 ZeroTier 時平台連不進來，按鈕沒反應（通知仍會到） | 用 Telegram 審批；或把節點放在公開的 HTTPS 網址後面（雲端 hub、通道） |
+| Discord 只做通知 | 沒有按鈕 | 訊息裡有連結，點進去在網頁上審批 |
+| Agent 的工具權限由執行節點決定 | 派工的人不能要求對方「跳過權限確認」 | 在執行節點設定該 agent 的白名單或 `extra_args` |
 
-範例：自訂 agent adapter
+### 7.4 運作
 
-```python
-# my_fleet_plugins.py
-from a2a_fleet.agents import AgentAdapter, AgentResult, Invocation, register
+| 限制 | 影響 | 怎麼辦 |
+|---|---|---|
+| 修改 `fleet.toml` 要重啟節點 | 新增 agent、政策不會立刻生效 | 重啟；配對與 `fleet connect` 不用重啟 |
+| 升級前要先停止節點 | Windows 會因檔案被占用而安裝失敗 | 先停再跑安裝程式 |
+| 節點重啟時正在跑的任務會標為 `interrupted` | 該任務不會自動重跑（討論室的回合會） | 用「Run again」 |
+| hub 的反向通道佇列在記憶體 | hub 重啟會掉未送達的請求 | 呼叫方收到 `502` 後重試 |
+| 反向通道只傳 JSON | 經 hub 不能下載檔案或截圖（回 `415`） | 直接連該節點 |
+| 沒有速率限制與用量配額 | 有 token 的人可以無限派工 | 用政策規則要求審批；用量可事後在 Fleet 頁查 |
+| PC Remote 的媒體鍵只有 Windows；剪貼簿、截圖、電源在 macOS / Linux 未實測 | — | — |
 
-@register("my-agent")
-class MyAgentAdapter(AgentAdapter):
-    def build(self, task, prompt):
-        return Invocation(["my-agent-cli", "--non-interactive"], stdin=prompt)
+### 7.5 還沒有的
 
-    def parse(self, stdout, stderr, exit_code):
-        return AgentResult(ok=exit_code == 0, summary=stdout.read_text(encoding="utf-8")[-4000:])
-```
+AWS 上沒有任何資源（只有映像檔與設定範例）；手機原生 App；語音入口；單一任務執行到一半暫停等地端（`WAITING_FOR_EDGE`）；公開算力市集與金流（不打算做）。
 
-為後續功能預留的結構：
+## 8. 設定檔參考
 
-| 未來功能 | 已經有的基礎 |
-|---|---|
-| 節點在 NAT 後面或在雲端（雲打地） | `PeerTransport` 介面；新增 long-poll 或 MQTT transport 即可，上層不變 |
-| 雲地 Handoff（凍結 → 地端跑 → resume） | 任務已有冪等鍵、逾期、可序列化的 JSON 狀態、HMAC 簽章 webhook |
-| Claude 寫、Codex review 的多步流程 | 兩個任務加 `labels` 即可串接；流程編排可放在上層 |
-| 語音 agent manager | REST 與 MCP 都是完整入口；`labels` 可標記來源 |
-
-## 9. 設定檔參考
+`~/.a2a-fleet/fleet.toml`（`fleet setup` 會產生）。旁邊的 `managed.toml` 由程式管理（配對得到的 peer 與 token），不要手改。
 
 ```toml
-node_name = "win-laptop"          # fleet 內唯一
+node_name = "win-laptop"          # fleet 內唯一；"auto" 是保留字
+node_kind = "edge"                # edge | cloud
+labels = ["gpu", "office-lan"]    # 自動派工用；另自動帶作業系統與種類
 bind_host = "10.147.0.2"          # overlay IP；不要用 0.0.0.0
 port = 8765
 data_dir = "C:/Users/me/.a2a-fleet/data"
-public_url = "http://10.147.0.2:8765"   # 通知裡的連結用
+public_url = "http://10.147.0.2:8765"   # 通知連結與「Control this PC」連結用
 
 allowed_workdirs = ["C:/Project/**"]    # 絕對路徑 glob；空白代表什麼都不能跑
 default_workdir = "C:/Project"
@@ -502,7 +466,8 @@ max_concurrent_tasks = 2
 default_timeout_s = 1800
 summary_max_chars = 4000
 retention_days = 30
-default_callbacks = ["phone"]           # 每個任務都通知
+conversation_node_wait_s = 3600         # 對話等待離線節點的上限
+default_callbacks = ["phone"]
 plugins = []
 
 [auth]
@@ -516,39 +481,33 @@ forwarder = true                  # 只給 peer 節點
 
 [agents.claude]
 kind = "claude"
-# command = "C:/Users/me/.local/bin/claude.exe"
 extra_args = ["--permission-mode", "acceptEdits"]
 timeout_s = 3600
 
 [agents.codex]
 kind = "codex"
 
+[agents.antigravity]
+kind = "antigravity"
+
 [agents.action]
 kind = "action"
 [agents.action.actions]
 gpu = ["nvidia-smi"]
-crawl = ["powershell", "-File", "C:/Actions/crawl.ps1"]
 
 [policy]
 default_effect = "allow"          # allow | deny | require_approval
 approval_ttl_s = 3600
 
-[[policy.rules]]                  # 依序比對，第一條命中的生效；空白條件代表全部符合
+[[policy.rules]]                  # 依序比對，第一條命中的生效
 name = "destructive-needs-approval"
 effect = "require_approval"
 instruction_regex = "(?i)\\b(deploy|production|rm -rf|force[- ]push)\\b"
 
-[[policy.rules]]
-name = "phone-read-only-repo"
-effect = "deny"
-callers = ["phone"]
-workdirs = ["C:/Project/secrets/**"]
-
 [[memory]]
-namespace = "*"                   # 或指定 namespace
+namespace = "*"
 kind = "file"                     # mem://ns/key → <root>/ns/key(.md|.txt)
 root = "C:/memory"
-max_chars = 20000
 
 [[memory]]
 namespace = "hub"
@@ -556,98 +515,168 @@ kind = "http"
 url = "http://10.147.0.1:9000/memory/{namespace}/{key}"
 token_env = "MEMORY_HUB_TOKEN"
 
-[notifiers.phone]
+[notifiers.phone]                  # 聊天機器人：telegram | line | slack | discord
 kind = "telegram"
 bot_token_env = "FLEET_TELEGRAM_TOKEN"
 chat_id = "123456"
-events = ["task.finished", "approval.requested"]
+approve = true                     # 審批請求附 Approve / Reject 按鈕
+# allow = ["123456"]               # 誰可以決定（預設就是 chat_id）
+# secret_env = "..."               # line / slack：驗證 webhook 簽章用
 
 [notifiers.manager]
 kind = "webhook"
 url = "http://10.147.0.1:7000/fleet-events"
 secret_env = "FLEET_WEBHOOK_SECRET"
 
-[[peers]]
+[[peers]]                         # 可以直接連到的節點
 name = "gpu-box"
 url = "http://10.147.0.3:8765"
 token_env = "GPU_BOX_TOKEN"
-transport = "http"
+transport = "http"                # hub 上對 NAT 後的節點用 "mailbox"（不需 url）
+
+[[uplinks]]                       # 這台主動連出到 hub
+name = "hub"
+url = "https://fleet.example.com"
+token_env = "HUB_TOKEN"
+role = "operator"
+
+[cloud]                           # 只給 node_kind = "cloud" 的節點；目前僅供顯示
+provider = "aws"
+region = "ap-northeast-1"
+tier = 1
+
+[remote]                          # 手機控制這台電腦
+enabled = true
+features = ["status", "actions", "clipboard", "files", "screenshot", "media", "power"]
+file_roots = ["C:/Users/me/Documents"]
+inbox_dir = "C:/Users/me/Downloads/from-phone"
+max_upload_mb = 200
+power = ["lock", "sleep"]
+[remote.actions]
+gpu = ["nvidia-smi"]
 ```
 
 密鑰一律放環境變數，設定檔只寫變數名稱。修改設定後需重啟節點。
 
-## 10. 需求對照與現況
+## 9. 需求對照與驗證範圍
 
-對照原始設計文件（A2A Side Project）的需求：
+### 9.1 需求對照
 
 | 需求 | 狀態 | 位置 |
 |---|---|---|
-| 一個 MCP server 提供 `start_task` / `get_status` / `get_log` / `cancel` | 已完成 | `mcp_server.py` |
-| MCP 用 Streamable HTTP，不用 SSE | 已完成 | `app.py` |
-| 非同步工具，避開 MCP tool timeout | 已完成 | `start_task` + `wait_task` |
-| Headless 啟動 `claude -p` / `codex exec` | 已完成 | `agents/builtin.py` |
-| 只回摘要與 `session_id`，長 log 留在執行節點，可 resume | 已完成 | `service.py` |
-| 派工封包含 `target_node`、`agent`、`instruction`、`memory_ref`、`workdir`、`callback` | 已完成 | `models.py` |
-| `memory_ref`：執行節點自己拉上下文 | 已完成 | `memory.py` |
-| 綁 overlay IP、bearer token，不可無認證 | 已完成 | `auth.py`、`cli.py` |
-| Windows 避坑：`.cmd`、PATH、引號、中文 prompt | 已完成 | `agents/__init__.py` |
-| 治理層：policy、審批、稽核 log | 已完成 | `policy.py`、`service.py`、`store.py` |
-| 手機入口：PWA、一鍵動作 API（白名單，不拼字串） | 已完成 | `web/`、`POST /quick/{name}` |
-| 完成才推播，不靠長連線 | 已完成 | `notify.py` |
-| 冪等、逾期、callback 簽章 | 已完成 | `idempotency_key`、TTL、HMAC webhook |
-| 多 agent（Claude、Codex、本地模型） | 已完成 | adapter 註冊表 |
-| 多節點、同一入口管整個 fleet | 已完成 | `fleet.py`、`transports.py` |
-| Telegram 內嵌按鈕直接審批、bot 指令派工 | 未做 | 目前 Telegram 只推播並附連結 |
-| 雲打地（節點在 NAT 後、反向通道） | 未做 | 已預留 `PeerTransport` |
-| 雲地 Handoff（checkpoint → 地端 → resume） | 未做 | 第二階段 |
-| 語音入口 | 未做 | 可直接接 REST / MCP |
-| 算力市集 | 不做 | 依原設計結論 |
+| MCP `start_task` / `get_status` / `get_log` / `cancel`，Streamable HTTP，非同步 | 完成 | `mcp_server.py` |
+| Headless `claude -p` / `codex exec`，只回摘要與 `session_id`，可 resume | 完成 | `agents/builtin.py` |
+| 派工封包與 `memory_ref` | 完成 | `models.py`、`memory.py` |
+| 綁 overlay IP、bearer token | 完成 | `auth.py`、`cli.py` |
+| Windows 避坑（`.cmd`、PATH、引號、中文） | 完成 | `agents/__init__.py`、`service.py` |
+| 治理：policy、審批、稽核 | 完成 | `core/policy.py`、`core/service.py`、`core/store.py` |
+| 不同 harness 在 terminal 直接對話 | 完成 | `ask_agent`、`fleet ask`、`mcp_stdio.py` |
+| 多個 agent 互相討論 | 完成 | `conversations.py`、Rooms 分頁 |
+| Claude Code、Codex、Antigravity 都能用 | 完成並實測 | `fleet connect`、`agents/builtin.py` |
+| **別台電腦輕鬆安裝** | 完成 | `install.ps1`、`install.sh`、`fleet setup` |
+| **配對：ZeroTier 內網自己找** | 完成 | `discovery.py`、`pairing.py`、`fleet pair` |
+| 配對經雲端 | 不支援 | — |
+| 介面支援電腦與手機 | 完成 | `web/style.css` 的電腦版面 |
+| 手機入口：PWA、一鍵動作、推播 | 完成 | `web/`、`notify.py` |
+| 聊天機器人：通知與按鈕審批（白名單），樣板可繼承 | 完成 Telegram、LINE、Slack、Discord（通知）；都未對真實平台測過 | `bots/` |
+| 手機控制電腦，可獨立 | 完成（網頁版） | `pc_remote/` |
+| 雲打地的反向通道、路由規則、ping-pong 交接 | 完成 | `link.py`、`fleet.place()`、`conversations.py` |
+| 雲端可擴展、先便宜後昂貴 | 設計與階段 1 映像完成；階段 2 以上未實作 | [ARCHITECTURE.md §7.4](ARCHITECTURE.md#74-aws-分階段部署)、`deploy/` |
+| 沒有雲端時 UI 的顯示 | 完成（「Cloud hub · not open yet」） | `views/fleet.js` |
+| 私有算力池：能力宣告、媒合、計量 | 完成 | `fleet.py`、`store.usage()` |
+| 冪等、逾期、callback 簽章 | 完成 | — |
+| 跨 agent 記憶：接上 personal-memory-hub | 未做 | 有 `http` 與 `file` 兩種來源可接 |
+| 單一任務中途暫停等地端 | 未做 | — |
+| 手機原生 App、語音入口 | 未做 | API 已是穩定合約 |
+| 用量配額、熱重載、速率限制 | 未做 | — |
+| 公開算力市集、金流 | 不做 | [ARCHITECTURE.md §8](ARCHITECTURE.md#8-私有算力池) |
 
-### 已驗證與未驗證
+### 9.2 已驗證
 
-已實測（Windows 11，同一台機器上兩個節點，經 localhost）：
+環境：Windows 11，同一台機器上的多個節點。
 
-- 32 個自動化測試全部通過（服務、REST、MCP、節點轉送）。
-- 真實的 Claude Code 與 Codex 都跑過：派工、中文 prompt、`memory_ref`、`resume_session`。
-- 真實的 Claude Code 作為 MCP client 連上 `/mcp`，自行完成 `list_nodes` → `start_task` → `wait_task`。
-- Web UI 六個畫面在手機寬度（390px）與桌面寬度下操作過。
+- **自動化測試**：129 個，Linux、Windows、macOS 的 CI 都跑；程式碼覆蓋率約 93%（沒涵蓋的主要是真的會動到作業系統的剪貼簿、截圖、媒體鍵、電源）。
+- **安裝與配對**：
+  - `install.ps1` 在隔離的位置完整跑過（安裝、`fleet setup` 偵測到真實的 ZeroTier 位址）。
+  - 兩個節點綁在真實的 ZeroTier 位址上，`fleet discover` 掃描真實的 /24 子網找到彼此，`fleet pair` 以配對碼配對，之後互相 `fleet ask` 成功；重啟後配對仍在。
+- **Harness 對 harness**：
+  - Claude Code（HTTP MCP）→ Codex，同一個 thread 追問成功。
+  - Codex（stdio 橋接）→ Claude。
+  - Antigravity（HTTP MCP）→ Codex；Antigravity（stdio 橋接）列出節點。
+  - 任何一方 → Antigravity（`agy` 當回答方），接續 thread 時記得前一題。
+  - Hermes 經 stdio 橋接連上並列出全部 14 個工具（沒有實際呼叫）。
+- **討論室**：Claude、Codex、Antigravity 三個 harness 在兩個節點上輪流發言並做出決定；人插話後 Claude 以 resume session 只收到新訊息。
+- **反向通道**：hub 經真實 HTTP 長輪詢派工給只連出的節點。
+- **自動派工**：`requires: ["gpu"]` 選到帶該標籤的節點。
+- **pc_remote**：狀態、白名單動作、剪貼簿往返（含中文、多行、空字串）、檔案瀏覽與上傳、截圖。
+- **Web UI**：兩個應用的每一頁在電腦寬度（1440px）與手機寬度（390px）以無頭瀏覽器操作過，無 console 錯誤、無水平捲動。
+- **Docker 映像**：建置成功並回應 `/healthz`；測試也在 Linux 容器內全部通過。
 
-尚未實測：
+### 9.3 尚未驗證
 
-- 兩台實體機器經 ZeroTier / Tailscale 連線（邏輯相同，但網路設定未驗證）。
-- Telegram 與 webhook notifier、`http` 記憶 provider 對真實服務的呼叫。
-- macOS / Linux（程式有對應分支，未執行過）。
+- **兩台實體機器**：以上都是同一台電腦上的多個節點。探索與配對走的是真實的 ZeroTier 介面，但封包沒有真的離開這台機器。
+- **AWS**：沒有建立任何資源。
+- **`fleet connect` 實際寫入 harness 設定**：只用 `--print` 檢查過產生的指令；Antigravity 與 Hermes 是手動註冊測試項目後再移除。
+- **`fleet autostart`**：只用 `--print` 檢查過，沒有真的註冊開機啟動。
+- **`install.sh`（macOS / Linux）**：沒有執行過。測試在 macOS 的 CI 通過，但沒有在 macOS 上實際安裝或跑過 agent。
+- **聊天機器人**：Telegram、LINE、Slack、Discord 都是以替身的平台 API 測試（送出的內容、簽章驗證、白名單、決定流程），**沒有接任何真的 bot**。webhook 通知、HTTP 記憶來源同樣只用替身測過。
+- **pc_remote 的媒體鍵與電源**：沒有真的觸發；macOS / Linux 分支未執行。
+- **Codex 的 Streamable HTTP 接法**：只測過 stdio。
 
-## 11. 路線圖
+## 10. 路線圖
 
 | 階段 | 內容 |
 |---|---|
-| 1 | 兩台實體機器經 overlay 實測；Telegram bot 審批按鈕 |
-| 2 | 反向 long-poll transport（節點不需開 port，可接雲端） |
-| 3 | 雲地 Handoff：`WAITING_FOR_EDGE` 狀態、簽章的 resume 端點 |
-| 4 | 流程編排（Claude 寫 → Codex review）、語音 manager 整合 |
-| 5 | 設定熱重載、每個 token 的速率限制、稽核匯出 |
+| 1 | 兩台實體機器經 ZeroTier 實測安裝、配對與對話 |
+| 2 | AWS 階段 1：建一台 hub，地端用 uplink 連上；配對經 hub |
+| 3 | 用量配額、設定熱重載；Tailscale 探索 |
+| 4 | pc_remote：原生 App（同一組 API）、觸控板與鍵盤輸入 |
+| 5 | AWS 階段 2：PostgreSQL 後端、S3 log |
+| 6 | 單一任務的 `WAITING_FOR_EDGE`；對話的主持人策略；語音入口；接上 personal-memory-hub；更多聊天平台（WhatsApp、Teams） |
 
-## 12. 開發與測試
+## 11. 開發與測試
 
 ```bash
 uv sync
-uv run pytest            # 32 tests；用假的 command agent，不需要 claude / codex
+uv run pytest            # 用假的 command agent，不需要 claude / codex，不花 token
+uv run ruff check src tests
 uv run fleet --help
 ```
 
-測試用 `command` 種類的假 agent（一行 Python），所以不花 token、可在 CI 跑。節點轉送的測試以自訂的 in-process transport 連接兩個 app，同時示範了如何寫一個 transport。
+CI（`.github/workflows/ci.yml`）在 Linux、Windows、macOS 上跑 lint 與全部測試；合併前必須全綠。
+
+| 測試檔 | 涵蓋 |
+|---|---|
+| `test_service.py` | 任務生命週期、政策、審批、取消、逾時、冪等、稽核鏈 |
+| `test_api.py` | REST 驗證與權限、錯誤碼、每一個 MCP 工具 |
+| `test_peers.py` | 節點轉送、身分傳遞、權限上限、跨節點自動派工 |
+| `test_conversations.py` | 輪流發言、結束條件、插話、停止、每輪走審批、重啟續跑 |
+| `test_direct_line.py` | `ask` 與 thread、慢回覆、stdio 橋接 |
+| `test_link_and_placement.py` | 反向通道、自動派工、用量 |
+| `test_pairing.py` | 配對碼、雙向生效、重啟後保留、錯誤碼鎖定、取消配對、探索 |
+| `test_cli.py` | `fleet` 的每個指令，對真實的本機節點執行 |
+| `test_remote.py` | pc_remote 內嵌與獨立執行、權限、檔案邊界、不依賴 fleet |
+| `test_bots.py` | bot 樣板的共用規則、各平台的送出內容與簽章驗證、webhook 路由、新增平台的範例 |
+| `test_units.py` | adapter 解析、政策比對、記憶來源、狀態檔、探索、外掛 |
+| `test_review_fixes.py` | 每個在 review 中找到的缺陷各一個回歸測試 |
+| `test_web_assets.py` | 前端每個 script 的語法、路由完整性 |
 
 目錄：
 
 ```
 src/a2a_fleet/
-  agents/            adapter 註冊表與內建種類
-  web/               PWA（index.html、app.js、style.css）
-  app.py api.py mcp_server.py cli.py
-  service.py fleet.py transports.py
-  auth.py policy.py memory.py notify.py store.py
-  config.py models.py
+  entry/                入口：api/、mcp_server、mcp_stdio、cli、cli_setup
+  core/                 任務、對話、政策、儲存、記憶、通知
+  net/                  節點路由、傳輸、反向通道、探索、配對、狀態檔
+  agents/               agent adapter：claude、codex、antigravity、command、action
+  bots/                 聊天機器人樣板與各平台
+  web/                  Fleet UI（app.js、lib.js、views/）
+src/pc_remote/          電腦控制（獨立套件）
+  web/                  PC Remote UI
+deploy/                 hub 的 Dockerfile、hub 與 uplink 設定範例
+install.ps1 install.sh  安裝程式
 tests/
 docs/img/
+ARCHITECTURE.md         架構與設計
+AGENTS.md               協作規則（CLAUDE.md 指向這裡）
 ```

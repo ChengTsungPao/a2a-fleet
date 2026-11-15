@@ -2,13 +2,12 @@ import sqlite3
 import time
 
 import pytest
+from conftest import PY, wait_done, wait_status
 
 from a2a_fleet.auth import Principal
+from a2a_fleet.core.policy import PolicyError
+from a2a_fleet.core.service import Conflict, FleetService
 from a2a_fleet.models import ApprovalDecision, DelegationPacket, TaskStatus
-from a2a_fleet.policy import PolicyError
-from a2a_fleet.service import Conflict, FleetService
-
-from conftest import wait_done, wait_status
 
 
 def P(**kw):
@@ -159,3 +158,30 @@ def test_audit_chain_detects_tampering(svc, operator, cfg):
     db.commit()
     db.close()
     assert svc.store.verify_audit()["ok"] is False
+
+
+def test_antigravity_adapter_reads_its_event_stream(tmp_path):
+    from a2a_fleet.agents import load_adapters
+    from a2a_fleet.config import AgentConfig
+    from a2a_fleet.models import Task
+
+    adapter = load_adapters({"agy": AgentConfig(kind="antigravity", command=PY)})["agy"]
+    task = Task(node="n", status=TaskStatus.QUEUED, requester="r",
+                packet=DelegationPacket(agent="agy", instruction="x", resume_session="conv-1"))
+    inv = adapter.build(task, 'say "hi"\n二行')
+    assert inv.argv[-2:] == ["--conversation", "conv-1"] and "--input-format" in inv.argv
+    import json
+    assert json.loads(inv.stdin) == {"event": "user", "message": {"role": "user", "content": 'say "hi"\n二行'}}
+
+    out, err = tmp_path / "o", tmp_path / "e"
+    err.write_text("")
+    out.write_text('{"event":"init","conversation_id":"c9"}\n'
+                   '{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"hel"}}\n'
+                   '{"event":"result","result":{"conversation_id":"c9","status":"SUCCESS","response":"hello\\n","num_turns":1}}\n')
+    r = adapter.parse(out, err, 0)
+    assert (r.ok, r.summary, r.session_id, r.meta) == (True, "hello", "c9", {"num_turns": 1})
+    out.write_text('{"event":"result","result":{"conversation_id":"c9","status":"ERROR","error":"empty prompt"}}\n')
+    bad = adapter.parse(out, err, 1)
+    assert not bad.ok and bad.summary == "empty prompt"
+    out.write_text("")
+    assert not adapter.parse(out, err, 1).ok

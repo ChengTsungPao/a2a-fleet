@@ -1,12 +1,17 @@
+import socket
 import sys
+import threading
 import time
 
+import httpx
 import pytest
+import uvicorn
 
+from a2a_fleet.app import create_app
 from a2a_fleet.auth import Principal, hash_token
-from a2a_fleet.config import Config
+from a2a_fleet.config import Config, load_config, toml_str
+from a2a_fleet.core.service import FleetService
 from a2a_fleet.models import TERMINAL
-from a2a_fleet.service import FleetService
 
 ADMIN, OPERATOR, VIEWER = "tok-admin", "tok-operator", "tok-viewer"
 PY = sys.executable
@@ -84,3 +89,115 @@ def wait_status(svc, task_id, status, timeout=10):
             return
         time.sleep(0.05)
     raise AssertionError(f"task {task_id} never reached {status}")
+
+
+# ---- nodes served over real HTTP (pairing and the CLI need both directions) ----
+def H(t):
+    return {"Authorization": f"Bearer {t}"}
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def write_config(home, name, port):
+    """A real config file on disk, so pairing has somewhere to remember things."""
+    work = home / "work"
+    work.mkdir(parents=True)
+    wd = str(work).replace("\\", "/")
+    echo = f'[{toml_str(PY)}, "-c", "import sys; print(sys.stdin.read().upper())"]'
+    (home / "fleet.toml").write_text(f'''
+node_name = "{name}"
+port = {port}
+data_dir = {toml_str(str(home / "data").replace(chr(92), "/"))}
+allowed_workdirs = ["{wd}/**"]
+default_workdir = "{wd}"
+
+[agents.echo]
+kind = "command"
+argv = {echo}
+
+[agents.sleep]
+kind = "command"
+argv = [{toml_str(PY)}, "-c", "import time; time.sleep(60)"]
+
+[[policy.rules]]
+name = "risky"
+effect = "require_approval"
+instruction_regex = "(?i)deploy"
+
+[[auth.tokens]]
+name = "admin"
+role = "admin"
+token_sha256 = "{hash_token(ADMIN)}"
+
+[[auth.tokens]]
+name = "desktop"
+role = "operator"
+token_sha256 = "{hash_token(OPERATOR)}"
+
+[[auth.tokens]]
+name = "viewer"
+role = "viewer"
+token_sha256 = "{hash_token(VIEWER)}"
+''', encoding="utf-8")
+    return home / "fleet.toml"
+
+
+class Node:
+    """A node served over real HTTP on localhost, as pairing needs both directions."""
+
+    def __init__(self, home, name):
+        self.port = free_port()
+        self.config = write_config(home, name, self.port)
+        self.url = f"http://127.0.0.1:{self.port}"
+        self.start()
+
+    def start(self):
+        self.app = create_app(load_config(self.config))
+        self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="error"))
+        self.thread = threading.Thread(target=self.server.run, daemon=True)
+        self.thread.start()
+        for _ in range(100):
+            try:
+                if httpx.get(self.url + "/healthz", timeout=1).status_code == 200:
+                    return
+            except httpx.HTTPError:
+                time.sleep(0.05)
+        raise AssertionError("node did not start")
+
+    def stop(self):
+        self.server.should_exit = True
+        self.thread.join(timeout=20)
+
+    def api(self, method, path, token=ADMIN, **kw):
+        return httpx.request(method, self.url + "/api/v1" + path, headers=H(token), timeout=30, **kw)
+
+
+@pytest.fixture
+def two(tmp_path):
+    a, b = Node(tmp_path / "a", "desk"), Node(tmp_path / "b", "lap")
+    yield a, b
+    a.stop()
+    b.stop()
+
+
+def pair(a, b):
+    code = a.api("POST", "/pair/open").json()["code"]
+    r = b.api("POST", "/pair/join", json={"url": a.url, "code": code})
+    assert r.status_code == 200, r.text
+    return code
+
+
+def run_remote(src, target):
+    r = src.api("POST", "/tasks", json={"target_node": target, "agent": "echo", "instruction": "paired"})
+    assert r.status_code == 201, r.text
+    task = r.json()
+    for _ in range(400):
+        if task["status"] not in ("queued", "running"):
+            break
+        time.sleep(0.05)
+        task = src.api("GET", f"/tasks/{task['id']}", params={"node": target}).json()
+    return task
