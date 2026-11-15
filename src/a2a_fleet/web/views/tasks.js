@@ -16,7 +16,7 @@ async function listView(render) {
   const nodeSel = h("select", { id: "f-node", "aria-label": "Node" }, option("", "All nodes"), list.map((n) => option(n.name)));
   const statusSel = h("select", { id: "f-status", "aria-label": "Status" }, option("", "Any status"), STATUSES.map((s) => option(s, s.replace("_", " "))));
   nodeSel.value = prefs.get("f.node"); statusSel.value = prefs.get("f.status");
-  const out = h("div");
+  const out = h("div", { class: "cards" });
   const draw = async () => {
     const tasks = await tasksAcross(nodeSel.value, statusSel.value);
     fill(out, tasks.length ? tasks.map(taskCard) : h("div", { class: "empty" }, "No tasks yet. Tap “New task” to delegate one."));
@@ -27,12 +27,19 @@ async function listView(render) {
   every(5000, draw);
 }
 
-// Turn agent event streams (Claude stream-json, Codex --json) into readable lines.
+// Turn agent event streams (Claude stream-json, Codex --json, Antigravity stream-json) into readable lines.
 function prettyLine(line) {
   if (!line.startsWith("{")) return [line + "\n"];
   let ev; try { ev = JSON.parse(line); } catch { return [line + "\n"]; }
   const span = (cls, text) => h("span", { class: cls }, text + "\n");
   const brief = (o) => { const s = typeof o === "string" ? o : JSON.stringify(o); return s.length > 160 ? s.slice(0, 160) + "…" : s; };
+  if (ev.event) {  // Antigravity
+    const step = ev.step_update;
+    if (ev.event === "init") return [span("sys", `session ${ev.conversation_id || ""} started`)];
+    if (step?.step_type === "agent_response" && step.text_delta) return [step.text_delta];
+    if (step?.state === "DONE" && !["agent_response", "user_input", "system_message"].includes(step.step_type)) return [span("tool", `▸ ${step.step_type}`)];
+    return [];
+  }
   if (ev.type === "system") return ev.subtype === "init" ? [span("sys", `session ${ev.session_id || ""} started (${ev.model || "agent"})`)] : [];
   if (ev.type === "assistant" && ev.message?.content) return ev.message.content.flatMap((c) =>
     c.type === "text" ? [c.text + "\n"] : c.type === "tool_use" ? [span("tool", `▸ ${c.name} ${brief(c.input)}`)] : []);
@@ -113,7 +120,9 @@ async function detailView(render, [id, node]) {
     }
     await log.pull();
   };
-  render(head, h("div", { class: "row" }, h("h2", {}, "Log"), log.toggle), log.el);
+  // On a wide screen the log sits beside the summary; on a phone it follows it.
+  render(h("div", { class: "split" }, head,
+    h("div", { class: "side" }, h("div", { class: "row" }, h("h2", {}, "Log"), log.toggle), log.el)));
   await draw();
   every(1500, async () => { if (ACTIVE.includes(lastStatus)) await draw(); });
 }

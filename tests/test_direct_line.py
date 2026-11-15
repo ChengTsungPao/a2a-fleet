@@ -1,6 +1,5 @@
 """Direct line: one harness talks to an agent on another node, turn by turn."""
 import json
-import time
 
 import pytest
 from fastapi.testclient import TestClient

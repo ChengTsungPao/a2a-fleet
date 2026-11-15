@@ -1,6 +1,7 @@
-// Fleet: which machines exist, are they alive and busy, and what they consumed.
+// Fleet: which machines exist, are they alive and busy, what they consumed,
+// and (for admins) pairing a new computer.
 
-import { api, every, guard, h, meta, nodes, pill, seconds, taskHref } from "../lib.js";
+import { api, can, every, fill, forgetNodes, guard, h, meta, nodes, pill, seconds, taskHref, toast } from "../lib.js";
 
 function remoteLink(n) {
   if (!n.remote?.length) return null;
@@ -47,14 +48,79 @@ function usageTable(rows) {
       h("td", { class: "num" }, u.cost_usd ? "$" + u.cost_usd.toFixed(2) : "–")))));
 }
 
+// Pairing lives in one long-lived element so the periodic redraw of the page
+// does not wipe a code that is being shown or typed.
+function pairingCard(onPaired) {
+  const body = h("div");
+  const done = (name) => { toast(`Paired with ${name}`); forgetNodes(); reset(); onPaired(); };
+  const reset = () => fill(body,
+    h("p", { class: "muted small", style: "margin:6px 0 10px" }, "Both computers must be on the same ZeroTier network and running fleet."),
+    h("div", { class: "actions" },
+      h("button", { onclick: guard(showCode) }, "Show a code here"),
+      h("button", { onclick: () => joinForm() }, "Enter a code from the other computer")));
+
+  async function showCode() {
+    const w = await api("/pair/open", { method: "POST", body: { role: "operator" } });
+    fill(body,
+      h("div", { class: "paircode" }, w.code),
+      h("p", { class: "muted small" }, "On the other computer run ", h("code", {}, `fleet pair ${w.code}`),
+        ", or choose “Enter a code” in its Fleet page. The code works once, for 10 minutes."),
+      h("button", { class: "link", onclick: reset }, "Cancel"));
+    const poll = setInterval(async () => {
+      if (!body.isConnected) return clearInterval(poll);
+      try {
+        const s = await api("/pair/status");
+        if (s.last_paired) { clearInterval(poll); done(s.last_paired); }
+        else if (!s.open) { clearInterval(poll); toast("The code expired. Show a new one."); reset(); }
+      } catch { clearInterval(poll); }
+    }, 2000);
+  }
+
+  function joinForm() {
+    const code = h("input", { id: "pair-code", placeholder: "123-456", inputMode: "numeric", autocomplete: "off", required: true });
+    const address = h("input", { id: "pair-url", placeholder: "http://10.147.0.2:8765", autocapitalize: "off", spellcheck: false });
+    const found = h("div");
+    const join = (url) => guard(async () => {
+      if (!code.value.trim()) return toast("Type the code shown on the other computer");
+      const r = await api("/pair/join", { method: "POST", body: { url, code: code.value.trim(), role: "operator" } });
+      done(r.node);
+    });
+    const find = guard(async () => {
+      fill(found, h("p", { class: "muted small" }, "Looking on the ZeroTier network…"));
+      const r = await api("/discover");
+      const others = r.nodes.filter((n) => !n.self);
+      fill(found,
+        r.networks.length ? null : h("p", { class: "muted small" }, "This computer has no ZeroTier interface, so nothing can be found automatically. Type the address below."),
+        others.map((n) => h("div", { class: "row found" },
+          h("span", {}, h("b", {}, n.node), h("span", { class: "muted small" }, `  ${n.url}`),
+            n.paired ? h("span", { class: "muted small" }, "  · already paired") : n.pairing_open ? null : h("span", { class: "muted small" }, "  · not showing a code")),
+          n.pairing_open ? h("button", { class: "primary", onclick: join(n.url) }, "Pair") : null)),
+        r.networks.length && !others.length ? h("p", { class: "muted small" }, "No other fleet computer answered. Is it running, and showing a code?") : null);
+    });
+    fill(body,
+      h("label", { htmlFor: "pair-code" }, "Code shown on the other computer"), code,
+      h("div", { class: "actions" }, h("button", { type: "button", onclick: find }, "Find computers")),
+      found,
+      h("details", {}, h("summary", {}, "Or type its address"),
+        h("label", { htmlFor: "pair-url" }, "Address"), address,
+        h("div", { class: "actions" }, h("button", { type: "button", onclick: () => join(address.value.trim())() }, "Pair with this address"))),
+      h("button", { class: "link", onclick: reset }, "Cancel"));
+    code.focus();
+  }
+
+  reset();
+  return h("details", { class: "card pairing" }, h("summary", {}, "Pair a computer"), body);
+}
+
 export async function view(render) {
+  const pairing = can("admin") ? pairingCard(() => draw()) : null;
   const draw = async () => {
     const list = await nodes(true);
     const usage = (await Promise.all(list.filter((n) => n.online).map((n) =>
       api("/usage", { params: { node: n.name } }).then((rows) => rows.map((r) => ({ ...r, node: n.name }))).catch(() => [])))).flat();
     render(h("h1", {}, "Fleet"),
-      list.map(nodeCard),
-      list.some((n) => n.kind === "cloud") ? null : cloudPlaceholder(),
+      h("div", { class: "cards" }, list.map(nodeCard), list.some((n) => n.kind === "cloud") ? null : cloudPlaceholder()),
+      pairing,
       h("h2", {}, "Usage · last 7 days"), usageTable(usage));
   };
   await draw();

@@ -14,7 +14,7 @@ from typing import Any
 
 from . import link  # noqa: F401  (registers the "mailbox" transport)
 from .auth import Principal
-from .config import Config
+from .config import Config, PeerConfig
 from .models import TERMINAL, ApprovalDecision, DelegationPacket, TaskStatus
 from .policy import PolicyError
 from .service import FleetService, NotFound
@@ -28,10 +28,24 @@ class Fleet:
         self.cfg, self.local = cfg, service
         self._transports: dict[str, PeerTransport] = {}
         for peer in cfg.peers:
-            if peer.transport not in TRANSPORTS:
-                raise ValueError(f"peer '{peer.name}': unknown transport '{peer.transport}' "
-                                 f"(known: {sorted(TRANSPORTS)})")
-            self._transports[peer.name] = TRANSPORTS[peer.transport](peer)
+            self._transports[peer.name] = self._build_transport(peer)
+
+    @staticmethod
+    def _build_transport(peer: PeerConfig) -> PeerTransport:
+        if peer.transport not in TRANSPORTS:
+            raise ValueError(f"peer '{peer.name}': unknown transport '{peer.transport}' "
+                             f"(known: {sorted(TRANSPORTS)})")
+        return TRANSPORTS[peer.transport](peer)
+
+    def add_peer(self, peer: PeerConfig) -> None:
+        """Start routing to a peer now (pairing), replacing one of the same name."""
+        self.remove_peer(peer.name)
+        self.cfg.peers.append(peer)
+        self._transports[peer.name] = self._build_transport(peer)
+
+    def remove_peer(self, name: str) -> None:
+        self.cfg.peers[:] = [p for p in self.cfg.peers if p.name != name]
+        self._transports.pop(name, None)  # its HTTP client is closed when collected
 
     async def aclose(self) -> None:
         for t in self._transports.values():

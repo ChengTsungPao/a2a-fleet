@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import sys
+from typing import TextIO
 
 import httpx
 
@@ -41,9 +42,10 @@ def forward(client: httpx.Client, line: str) -> str | None:
     return r.text.strip().replace("\n", " ")
 
 
-def run(url: str, token: str) -> None:
-    stdin = open(sys.stdin.fileno(), encoding="utf-8", newline="\n", closefd=False)
-    stdout = open(sys.stdout.fileno(), "w", encoding="utf-8", newline="\n", closefd=False)
+def run(url: str, token: str, stdin: TextIO | None = None, stdout: TextIO | None = None) -> None:
+    # UTF-8 with bare newlines whatever the console's code page: the protocol is line-delimited JSON.
+    stdin = stdin or open(sys.stdin.fileno(), encoding="utf-8", newline="\n", closefd=False)
+    stdout = stdout or open(sys.stdout.fileno(), "w", encoding="utf-8", newline="\n", closefd=False)
     with httpx.Client(base_url=url.rstrip("/"), timeout=httpx.Timeout(90, connect=5), headers={
             "Authorization": f"Bearer {token}", "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream"}) as client:

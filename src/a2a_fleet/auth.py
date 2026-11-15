@@ -13,7 +13,7 @@ import json
 import secrets
 from dataclasses import dataclass
 
-from .config import AuthConfig
+from .config import AuthConfig, TokenConfig
 
 SCOPES: dict[str, frozenset[str]] = {
     "viewer": frozenset({"read"}),
@@ -60,8 +60,21 @@ def new_token() -> str:
 
 class Authenticator:
     def __init__(self, cfg: AuthConfig):
-        self._tokens = [(t.token_sha256.lower(), Principal(t.name, t.role)) for t in cfg.tokens]
-        self._forwarders = {t.name for t in cfg.tokens if t.forwarder}
+        self._tokens: list[tuple[str, Principal]] = []
+        self._forwarders: set[str] = set()
+        for t in cfg.tokens:
+            self.add(t)
+
+    def add(self, t: TokenConfig) -> None:
+        """Start accepting a token (replacing any token of the same name)."""
+        self.remove(t.name)
+        self._tokens.append((t.token_sha256.lower(), Principal(t.name, t.role)))
+        if t.forwarder:
+            self._forwarders.add(t.name)
+
+    def remove(self, name: str) -> None:
+        self._tokens = [(h, p) for h, p in self._tokens if p.name != name]
+        self._forwarders.discard(name)
 
     def is_forwarder(self, principal: Principal) -> bool:
         return principal.name in self._forwarders

@@ -14,13 +14,14 @@ from mcp.server.transport_security import TransportSecuritySettings
 import pc_remote
 
 from . import __version__
-from .api import build_router
+from .api import build_public_router, build_router
 from .auth import Authenticator, AuthMiddleware, caller
 from .config import Config
 from .conversations import ConversationManager
 from .fleet import Fleet
 from .link import LinkClient
 from .mcp_server import build_mcp
+from .pairing import PairingError, PairingManager
 from .policy import PolicyError
 from .service import Conflict, FleetService, NotFound
 from .transports import PeerError
@@ -40,6 +41,7 @@ class FleetApp(AuthMiddleware):
     service: FleetService
     fleet: Fleet
     conversations: ConversationManager
+    pairing: PairingManager
     links: list[LinkClient]
 
 
@@ -58,6 +60,8 @@ def create_app(cfg: Config, link_http: httpx.AsyncClient | None = None) -> Fleet
     service = FleetService(cfg)
     fleet = Fleet(cfg, service)
     conversations = ConversationManager(fleet)
+    authenticator = Authenticator(cfg.auth)
+    pairing = PairingManager(cfg, fleet, authenticator)
     mcp = build_mcp(fleet, conversations)
     # Requests are authenticated by bearer token and the server binds to an
     # overlay IP, so the SDK's localhost-only Host check is turned off.
@@ -91,11 +95,13 @@ def create_app(cfg: Config, link_http: httpx.AsyncClient | None = None) -> Fleet
     app.add_exception_handler(NotFound, _err(404))
     app.add_exception_handler(Conflict, _err(409))
     app.add_exception_handler(PermissionError, _err(403))
+    app.add_exception_handler(PairingError, _err(403))
     app.add_exception_handler(PolicyError, _err(422))
     app.add_exception_handler(ValueError, _err(422))
     app.add_exception_handler(PeerError, _err(502))
 
-    app.include_router(build_router(fleet, conversations))
+    app.include_router(build_router(fleet, conversations, pairing))
+    app.include_router(build_public_router(pairing))
     if cfg.remote.enabled:
         app.include_router(pc_remote.build_router(cfg.remote, _remote_host(service)))
 
@@ -112,8 +118,9 @@ def create_app(cfg: Config, link_http: httpx.AsyncClient | None = None) -> Fleet
         app.mount("/remote", StaticFiles(directory=REMOTE_WEB_DIR, html=True), name="remote")
     app.mount("/", mcp_app)  # serves /mcp
 
-    outer = FleetApp(app, Authenticator(cfg.auth))
+    outer = FleetApp(app, authenticator)
     outer.inner, outer.service, outer.fleet, outer.conversations = app, service, fleet, conversations
+    outer.pairing = pairing
     links.extend(LinkClient(up, app, link_http) for up in cfg.uplinks)
     outer.links = links
     return outer

@@ -74,6 +74,14 @@ export function confirmButton(label, cls, action) {
   return b;
 }
 
+// Desktop habit: Ctrl+Enter (or Cmd+Enter) in a text box submits its form.
+export function submitOnCtrlEnter(textarea) {
+  textarea.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); textarea.form?.requestSubmit(); }
+  });
+  return textarea;
+}
+
 // ---- formatting ----
 export const ago = (ts) => {
   const s = Math.max(0, Date.now() / 1000 - ts);

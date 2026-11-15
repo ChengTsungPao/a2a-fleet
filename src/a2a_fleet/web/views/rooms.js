@@ -1,7 +1,7 @@
 // Rooms: conversations between agents, possibly on different machines and
 // different harnesses. List, start, and a chat view a human can join.
 
-import { ago, api, can, chatAgents, confirmButton, every, fill, guard, h, meta, onlineNodes, option, pill, toast } from "../lib.js";
+import { ago, api, can, chatAgents, confirmButton, every, fill, guard, h, meta, onlineNodes, option, pill, submitOnCtrlEnter, toast } from "../lib.js";
 
 const who = (p, host) => `${p.agent} on ${p.node || host}`;
 // Speakers who are not participants: "human:<token>" (this UI, the CLI) or
@@ -17,12 +17,12 @@ async function listView(render) {
     const convs = await api("/conversations");
     render(h("h1", {}, "Conversations"),
       h("p", { class: "muted small" }, "Agents on your machines talk to each other, each turn governed like any task."),
-      convs.length ? convs.map((c) => h("a", { class: "card", href: `#/rooms/${c.id}` },
+      convs.length ? h("div", { class: "cards" }, convs.map((c) => h("a", { class: "card", href: `#/rooms/${c.id}` },
         h("div", { class: "row" }, h("span", { class: "title clamp", style: "flex:1 1 200px" }, c.topic), pill(c.status)),
         h("div", { class: "chips" }, c.kind === "direct" ? h("span", { class: "chip label" }, "direct line") : null,
           c.participants.map((p) => h("span", { class: "chip" }, `${p.name} · ${who(p, c.host_node)}`))),
         meta(`turn ${c.turn}/${c.max_turns}`, `by ${c.requester}`, ago(c.created_at)),
-        c.last_message ? h("div", { class: "small muted clamp", style: "margin-top:6px" }, `${c.last_message.author}: ${c.last_message.text}`) : null))
+        c.last_message ? h("div", { class: "small muted clamp", style: "margin-top:6px" }, `${c.last_message.author}: ${c.last_message.text}`) : null)))
         : h("div", { class: "empty" }, "No conversations yet. Tap “New conversation” to put two agents in a room."));
   };
   await draw();
@@ -68,7 +68,7 @@ async function newView(render) {
   const topic = h("textarea", { id: "r-topic", required: true, placeholder: "What should they work out together? e.g. Design the retry policy for the upload API, then agree on the test cases." });
   const turns = h("input", { id: "r-turns", type: "number", min: 1, max: 100, value: 6 });
   const submit = h("button", { class: "primary" }, "Start conversation");
-  render(h("form", { onsubmit: guard(async (e) => {
+  render(h("form", { class: "narrow", onsubmit: guard(async (e) => {
     e.preventDefault(); submit.disabled = true;
     try {
       const c = await api("/conversations", { method: "POST", body: { topic: topic.value, participants: rows.map((r) => r.value()), max_turns: Number(turns.value) } });
@@ -86,7 +86,7 @@ async function newView(render) {
 // ---- one conversation ----
 async function roomView(render, id) {
   const head = h("div"), thread = h("div", { class: "thread" }), status = h("div");
-  const text = h("textarea", { id: "r-say", class: "say", placeholder: "Add your own message…", rows: 2 });
+  const text = submitOnCtrlEnter(h("textarea", { id: "r-say", class: "say", placeholder: "Add your own message…", rows: 2 }));
   const more = h("select", { id: "r-more", "aria-label": "Then continue" }, option("0", "Just add it"), [2, 4, 8].map((n) => option(String(n), `+${n} turns`)));
   const composer = h("form", { class: "composer", onsubmit: guard(async (e) => {
     e.preventDefault();
