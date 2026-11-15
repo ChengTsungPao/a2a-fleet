@@ -335,7 +335,20 @@ chat_id = "123456"
 approve = true
 ```
 
-只有白名單裡的人按下才算數（預設就是 `chat_id`；可用 `allow = [...]` 另外指定），決定會以 `line:line`、`telegram:tg` 這樣的身分記入稽核。也可以直接打字：`pending`、`approve <task id>`、`reject <task id>`。
+只有白名單裡的人按下才算數（預設就是 `chat_id`；可用 `allow = [...]` 另外指定），決定會以 `line:line`、`telegram:tg` 這樣的身分記入稽核。
+
+也可以直接在聊天裡下指令（Telegram 與 LINE）：
+
+| 指令 | 作用 |
+|---|---|
+| `menu` | 列出這台節點的白名單動作，一個動作一個按鈕 |
+| `do <動作>` | 執行一個白名單動作 |
+| `run <agent> <要做的事>` | 把工作交給這台節點上的 agent；做完會收到結果 |
+| `status <task id>` | 查任務狀態與結果 |
+| `agents` | 這台節點有哪些 agent 與動作 |
+| `pending`、`approve <task id>`、`reject <task id>` | 審批 |
+
+從聊天派的工作一樣要過政策；需要審批時，**不能由發出它的同一個 bot 批准**，要到網頁或 CLI 批准。
 
 目前在只有 ZeroTier 的環境下，LINE 與 Slack 可以**通知**但按鈕收不到（平台連不進內網）；要用按鈕請用 Telegram，或等雲端 hub 建好。
 
@@ -441,6 +454,7 @@ flowchart LR
 | hub 的反向通道佇列在記憶體 | hub 重啟會掉未送達的請求 | 呼叫方收到 `502` 後重試 |
 | 反向通道只傳 JSON | 經 hub 不能下載檔案或截圖（回 `415`） | 直接連該節點 |
 | 沒有速率限制與用量配額 | 有 token 的人可以無限派工 | 用政策規則要求審批；用量可事後在 Fleet 頁查 |
+| 從聊天機器人派的工作只在 bot 所在的節點執行 | 不能從聊天直接派到別台 | 在該節點上派；或用網頁、CLI、harness |
 | PC Remote 的媒體鍵只有 Windows；剪貼簿、截圖、電源在 macOS / Linux 未實測 | — | — |
 
 ### 7.5 還沒有的
@@ -558,6 +572,18 @@ gpu = ["nvidia-smi"]
 
 密鑰一律放環境變數，設定檔只寫變數名稱。修改設定後需重啟節點。
 
+要讓 `memory_ref` 指到 personal-memory-hub 的 wiki 頁面（`mem://Jack_Notion/<頁面 id>`）：
+
+```toml
+[[memory]]
+namespace = "*"
+kind = "memory-hub"
+# url = "http://127.0.0.1:8424"
+[memory.options]
+team_id = "team-..."
+user_id = "usr-..."
+```
+
 ## 9. 需求對照與驗證範圍
 
 ### 9.1 需求對照
@@ -570,6 +596,7 @@ gpu = ["nvidia-smi"]
 | 綁 overlay IP、bearer token | 完成 | `auth.py`、`cli.py` |
 | Windows 避坑（`.cmd`、PATH、引號、中文） | 完成 | `agents/__init__.py`、`service.py` |
 | 治理：policy、審批、稽核 | 完成 | `core/policy.py`、`core/service.py`、`core/store.py` |
+| 功能之間低相依、可獨立運作（本機之間不需要雲端） | 完成，並由測試把關 | [ARCHITECTURE.md §2.3](ARCHITECTURE.md#23-功能之間的獨立性)、`tests/test_architecture.py` |
 | 不同 harness 在 terminal 直接對話 | 完成 | `ask_agent`、`fleet ask`、`mcp_stdio.py` |
 | 多個 agent 互相討論 | 完成 | `conversations.py`、Rooms 分頁 |
 | Claude Code、Codex、Antigravity 都能用 | 完成並實測 | `fleet connect`、`agents/builtin.py` |
@@ -585,8 +612,10 @@ gpu = ["nvidia-smi"]
 | 沒有雲端時 UI 的顯示 | 完成（「Cloud hub · not open yet」） | `views/fleet.js` |
 | 私有算力池：能力宣告、媒合、計量 | 完成 | `fleet.py`、`store.usage()` |
 | 冪等、逾期、callback 簽章 | 完成 | — |
-| 跨 agent 記憶：接上 personal-memory-hub | 未做 | 有 `http` 與 `file` 兩種來源可接 |
-| 單一任務中途暫停等地端 | 未做 | — |
+| 跨 agent 記憶：接上 personal-memory-hub | 完成（wiki 頁面） | `core/memory.py` 的 `memory-hub` 來源 |
+| 用聊天軟體對 AI 下任務、一鍵動作 | 完成 | `bots/` 的 `menu`、`do`、`run` |
+| 雲地交接：雲端先做 → 地端執行 → 雲端接續 | 完成（以討論室實作） | `conversations/`、`tests/test_handoff.py` |
+| 單一任務執行到一半凍結再喚醒（`WAITING_FOR_EDGE` 狀態） | 不另外做 | CLI agent 無法中途凍結；交接以討論室達成 |
 | 手機原生 App、語音入口 | 未做 | API 已是穩定合約 |
 | 用量配額、熱重載、速率限制 | 未做 | — |
 | 公開算力市集、金流 | 不做 | [ARCHITECTURE.md §8](ARCHITECTURE.md#8-私有算力池) |
@@ -595,7 +624,7 @@ gpu = ["nvidia-smi"]
 
 環境：Windows 11，同一台機器上的多個節點。
 
-- **自動化測試**：129 個，Linux、Windows、macOS 的 CI 都跑；程式碼覆蓋率約 93%（沒涵蓋的主要是真的會動到作業系統的剪貼簿、截圖、媒體鍵、電源）。
+- **自動化測試**：139 個，Linux、Windows、macOS 的 CI 都跑；程式碼覆蓋率約 93%（沒涵蓋的主要是真的會動到作業系統的剪貼簿、截圖、媒體鍵、電源）。
 - **安裝與配對**：
   - `install.ps1` 在隔離的位置完整跑過（安裝、`fleet setup` 偵測到真實的 ZeroTier 位址）。
   - 兩個節點綁在真實的 ZeroTier 位址上，`fleet discover` 掃描真實的 /24 子網找到彼此，`fleet pair` 以配對碼配對，之後互相 `fleet ask` 成功；重啟後配對仍在。
@@ -609,6 +638,7 @@ gpu = ["nvidia-smi"]
 - **反向通道**：hub 經真實 HTTP 長輪詢派工給只連出的節點。
 - **自動派工**：`requires: ["gpu"]` 選到帶該標籤的節點。
 - **pc_remote**：狀態、白名單動作、剪貼簿往返（含中文、多行、空字串）、檔案瀏覽與上傳、截圖。
+- **記憶庫**：`memory-hub` 來源對本機實際在跑的 personal-memory-hub 讀出一篇中文標題的 wiki 頁面。
 - **Web UI**：兩個應用的每一頁在電腦寬度（1440px）與手機寬度（390px）以無頭瀏覽器操作過，無 console 錯誤、無水平捲動。
 - **Docker 映像**：建置成功並回應 `/healthz`；測試也在 Linux 容器內全部通過。
 
@@ -659,15 +689,19 @@ CI（`.github/workflows/ci.yml`）在 Linux、Windows、macOS 上跑 lint 與全
 | `test_bots.py` | bot 樣板的共用規則、各平台的送出內容與簽章驗證、webhook 路由、新增平台的範例 |
 | `test_units.py` | adapter 解析、政策比對、記憶來源、狀態檔、探索、外掛 |
 | `test_review_fixes.py` | 每個在 review 中找到的缺陷各一個回歸測試 |
+| `test_handoff.py` | 雲 → 地 → 雲的交接；地端離線時等待、回來後接續、逾時放棄 |
+| `test_architecture.py` | 讀每個 import，檢查分層方向；`pc_remote` 不依賴 fleet |
 | `test_web_assets.py` | 前端每個 script 的語法、路由完整性 |
 
 目錄：
 
 ```
 src/a2a_fleet/
-  entry/                入口：api/、mcp_server、mcp_stdio、cli、cli_setup
-  core/                 任務、對話、政策、儲存、記憶、通知
-  net/                  節點路由、傳輸、反向通道、探索、配對、狀態檔
+  cli/                  fleet 指令（程式的進入點）
+  entry/                入口：api/、mcp_server、mcp_stdio
+  conversations/        討論室與直接對話
+  net/                  節點路由、傳輸、反向通道、探索、配對
+  core/                 任務、子程序、政策、儲存、記憶、通知
   agents/               agent adapter：claude、codex、antigravity、command、action
   bots/                 聊天機器人樣板與各平台
   web/                  Fleet UI（app.js、lib.js、views/）
