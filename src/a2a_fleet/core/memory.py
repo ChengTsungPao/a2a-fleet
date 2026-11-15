@@ -13,7 +13,7 @@ from typing import Callable
 
 import httpx
 
-from .config import MemoryProviderConfig
+from ..config import MemoryProviderConfig
 
 _REF_RE = re.compile(r"^mem://([A-Za-z0-9._-]+)/([A-Za-z0-9._/-]+)$")
 

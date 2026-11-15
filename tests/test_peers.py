@@ -2,14 +2,13 @@
 import time
 
 import pytest
+from conftest import ADMIN, OPERATOR, make_config
 from fastapi.testclient import TestClient
 
 from a2a_fleet.app import create_app
 from a2a_fleet.auth import hash_token
 from a2a_fleet.config import TokenConfig
-from a2a_fleet.transports import PeerError, PeerTransport, register_transport
-
-from conftest import ADMIN, OPERATOR, make_config
+from a2a_fleet.net.transports import PeerError, PeerTransport, register_transport
 
 PEER_TOKEN = "tok-a-on-b"
 

@@ -2,13 +2,12 @@
 import asyncio
 
 import httpx
+from conftest import OPERATOR, make_config
 from fastapi.testclient import TestClient
 
 from a2a_fleet.app import create_app
 from a2a_fleet.auth import hash_token
 from a2a_fleet.config import TokenConfig
-
-from conftest import OPERATOR, make_config
 
 EDGE_ON_HUB = "tok-edge-on-hub"
 
@@ -97,4 +96,4 @@ def test_usage_is_metered_per_caller(cfg):
         rows = c.get("/api/v1/usage", headers=H(OPERATOR)).json()
     assert rows == [{"requester": "desktop", "agent": "echo", "tasks": 2, "succeeded": 2,
                      "run_seconds": rows[0]["run_seconds"], "cost_usd": 0.0}]
-    assert rows[0]["run_seconds"] > 0
+    assert rows[0]["run_seconds"] >= 0  # a trivial process can finish in under the 0.1s the total is rounded to

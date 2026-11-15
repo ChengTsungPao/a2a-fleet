@@ -27,11 +27,12 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, Field
 
-from . import __version__, state
-from .auth import Authenticator, Principal, hash_token, new_token
-from .config import Config, PeerConfig, Role, TokenConfig
+from .. import __version__
+from ..auth import Authenticator, Principal, hash_token, new_token
+from ..config import Config, PeerConfig, Role, TokenConfig
+from ..core.service import Conflict
+from . import state
 from .fleet import Fleet
-from .service import Conflict
 
 CODE_TTL_S = 600
 MAX_ATTEMPTS = 5

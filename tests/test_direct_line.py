@@ -2,12 +2,11 @@
 import json
 
 import pytest
+from conftest import OPERATOR, PY, VIEWER, make_config
 from fastapi.testclient import TestClient
 
 from a2a_fleet.app import create_app
-from a2a_fleet.mcp_stdio import forward
-
-from conftest import OPERATOR, PY, VIEWER, make_config
+from a2a_fleet.entry.mcp_stdio import forward
 
 # Replies with how many messages it was shown, so tests can see what context arrived.
 AGENTS = {

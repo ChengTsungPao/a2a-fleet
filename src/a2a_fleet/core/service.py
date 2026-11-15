@@ -18,19 +18,18 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import __version__
-from .agents import Invocation, load_adapters
-from .auth import Principal
-from .bots import build_bots, start_polling
-from .config import Config
+from .. import __version__
+from ..agents import Invocation, load_adapters
+from ..auth import Principal
+from ..bots import build_bots, start_polling
+from ..config import Config
+from ..models import TERMINAL, Approval, ApprovalDecision, DelegationPacket, LogChunk, Task, TaskStatus
 from .memory import MemoryResolver
-from .models import (TERMINAL, Approval, ApprovalDecision, DelegationPacket, LogChunk, Task,
-                     TaskStatus)
 from .notify import NotificationHub
 from .policy import PolicyEngine, PolicyError
 from .store import Store
 
-log = logging.getLogger("a2a_fleet.service")
+log = logging.getLogger("a2a_fleet.core.service")
 
 MAX_LOG_CHUNK = 1_000_000
 

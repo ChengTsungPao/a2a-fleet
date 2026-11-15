@@ -3,11 +3,10 @@ import asyncio
 
 import httpx
 import pytest
-
-from a2a_fleet import discovery, state
-from a2a_fleet.cli_setup import autostart_plan, harness_commands, stdio_config
-
 from conftest import VIEWER, Node, free_port, pair, run_remote
+
+from a2a_fleet.entry.cli_setup import autostart_plan, harness_commands, stdio_config
+from a2a_fleet.net import discovery, state
 
 
 def H(t):

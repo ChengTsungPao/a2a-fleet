@@ -29,13 +29,13 @@ from typing import Any, Callable
 
 from pydantic import BaseModel, Field, model_validator
 
-from .auth import Principal
-from .fleet import Fleet
-from .models import TERMINAL, DelegationPacket, TaskStatus
+from ..auth import Principal
+from ..models import TERMINAL, DelegationPacket, TaskStatus
+from ..net.fleet import Fleet
+from ..net.transports import PeerError
 from .service import Conflict, NotFound
-from .transports import PeerError
 
-log = logging.getLogger("a2a_fleet.conversations")
+log = logging.getLogger("a2a_fleet.core.conversations")
 
 ACTIVE = "running"
 MAX_TRANSCRIPT = 40  # messages replayed to a participant without a session

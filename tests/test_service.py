@@ -2,13 +2,12 @@ import sqlite3
 import time
 
 import pytest
+from conftest import PY, wait_done, wait_status
 
 from a2a_fleet.auth import Principal
+from a2a_fleet.core.policy import PolicyError
+from a2a_fleet.core.service import Conflict, FleetService
 from a2a_fleet.models import ApprovalDecision, DelegationPacket, TaskStatus
-from a2a_fleet.policy import PolicyError
-from a2a_fleet.service import Conflict, FleetService
-
-from conftest import PY, wait_done, wait_status
 
 
 def P(**kw):

@@ -12,8 +12,8 @@ from typing import Any, Callable
 
 import httpx
 
-from .auth import ON_BEHALF_HEADER
-from .config import PeerConfig
+from ..auth import ON_BEHALF_HEADER
+from ..config import PeerConfig
 
 
 class PeerError(Exception):

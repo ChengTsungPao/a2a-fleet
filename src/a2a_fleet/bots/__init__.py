@@ -35,7 +35,7 @@ from ..config import NotifierConfig
 from ..models import ApprovalDecision, Task, TaskStatus
 
 if TYPE_CHECKING:
-    from ..service import FleetService
+    from ..core.service import FleetService
 
 log = logging.getLogger("a2a_fleet.bots")
 
