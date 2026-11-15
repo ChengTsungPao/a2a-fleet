@@ -40,7 +40,10 @@ class LineBot(ChatBot):
 
     def send(self, text: str, link: str | None, actions: list[Action]) -> None:
         messages: list[dict[str, Any]] = [{"type": "text", "text": (text + (f"\n\n{link}" if link else ""))[:TEXT_LIMIT]}]
-        if actions:  # a "confirm" template holds exactly two actions: approve and reject
+        postback = [{"type": "postback", "label": a.label[:20], "data": a.data, "displayText": a.label} for a in actions]
+        if len(actions) > 2:  # a menu: quick-reply chips under the message (up to 13)
+            messages[0]["quickReply"] = {"items": [{"type": "action", "action": item} for item in postback[:13]]}
+        elif actions:  # a "confirm" template holds exactly two actions: approve and reject
             messages.append({"type": "template", "altText": "Approve or reject this request", "template": {
                 "type": "confirm", "text": "Decide this request",
                 "actions": [{"type": "postback", "label": a.label, "data": a.data, "displayText": a.label}

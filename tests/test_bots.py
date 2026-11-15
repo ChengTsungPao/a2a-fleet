@@ -94,27 +94,27 @@ def test_every_platform_is_a_chatbot_and_shares_the_decision_rules(svc, operator
 
     bot = svc.bots["line"]
     task = pending(svc, operator)
-    assert bot.dispatch(Incoming(sender="Ustranger", press=f"a:{task.id}")) == "Not allowed."
+    assert bot.dispatch(Incoming(sender="Ustranger", press=f"a:{task.id}")).text == "Not allowed."
     assert svc.get(task.id).status is TaskStatus.PENDING_APPROVAL
     assert svc.store.list_audit(limit=1)[0].action == "approval.refused"
 
-    assert bot.dispatch(Incoming(sender="Uowner", press=f"a:{task.id}")) == "Approved."
+    assert bot.dispatch(Incoming(sender="Uowner", press=f"a:{task.id}")).text == "Approved."
     decided = svc.get(task.id)
     assert decided.status is TaskStatus.QUEUED and decided.approval.decided_by == "line:line"
-    assert "not pending approval" in bot.dispatch(Incoming(sender="Uowner", press=f"a:{task.id}"))  # decided once
-    assert bot.dispatch(Incoming(sender="Uowner", press="x:whatever")) == "That button is no longer valid."
+    assert "not pending approval" in bot.dispatch(Incoming(sender="Uowner", press=f"a:{task.id}")).text  # decided once
+    assert bot.dispatch(Incoming(sender="Uowner", press="x:whatever")).text == "That button is no longer valid."
 
 
 def test_text_commands(svc, operator):
     bot = svc.bots["tg"]
-    say = lambda text: bot.dispatch(Incoming(sender="42", text=text))  # noqa: E731
+    say = lambda text: bot.dispatch(Incoming(sender="42", text=text)).text  # noqa: E731
     assert say("pending") == "Nothing is waiting for approval."
     first, second = pending(svc, operator, "deploy one"), pending(svc, operator, "deploy two")
     listing = say("/pending")
     assert first.id in listing and "deploy two" in listing
     assert say(f"approve {first.id}") == "Approved." and say(f"reject {second.id}") == "Rejected."
     assert svc.get(second.id).status is TaskStatus.REJECTED
-    assert say("hello?") == bots.HELP and say("") == bots.HELP and say("approve") == bots.HELP
+    assert say("hello?") == bots.HELP and say("") == bots.HELP and say("approve") == "Usage: approve <task id>"
 
 
 def test_a_new_platform_is_one_small_subclass(tmp_path, http, operator):
@@ -328,3 +328,78 @@ def test_discord_is_send_only(svc, http, operator, monkeypatch):
     monkeypatch.setenv("HOOK_SECRET", "https://discord.test/from-env")
     bot.cfg.secret_env = "HOOK_SECRET"
     assert bot.ready() and bot._url() == "https://discord.test/from-env"
+
+
+# ---------- starting work from the chat ----------
+def test_menu_do_run_and_status(tmp_path, http, monkeypatch):
+    """The chat is also a way in: pick a whitelisted action or hand an agent some work,
+    and be told when it finishes."""
+    from conftest import PY
+
+    cfg = make_config(tmp_path, notifiers=NOTIFIERS, agents={
+        "echo": {"kind": "command", "argv": [PY, "-c", "import sys; print(sys.stdin.read().upper())"]},
+        "action": {"kind": "action", "actions": {"gpu": [PY, "-c", "print('gpu idle')"], "sync": [PY, "-c", "print('synced')"],
+                                                 "backup": [PY, "-c", "print('backed up')"]}}})
+    svc = FleetService(cfg)
+    svc.start()
+    try:
+        bot = svc.bots["tg"]
+        say = lambda text: bot.dispatch(Incoming(sender="42", text=text))  # noqa: E731
+        assert "echo (command)" in say("agents").text and "backup, gpu, sync" in say("agents").text
+
+        menu = say("/menu")
+        assert [(a.label, a.data) for a in menu.actions] == [("backup", "do:action:backup"), ("gpu", "do:action:gpu"), ("sync", "do:action:sync")]
+        bot.handle(Incoming(sender="42", text="menu"))  # a menu is sent as a new message with buttons, two per row
+        rows = http.sent("sendMessage")[-1]["json"]["reply_markup"]["inline_keyboard"]
+        assert [[b["text"] for b in row] for row in rows] == [["backup", "gpu"], ["sync"]]
+
+        started = bot.dispatch(Incoming(sender="42", press="do:action:gpu")).text
+        task_id = started.split()[1].rstrip(".")
+        assert started.startswith("Started t_") and "message you when it finishes" in started
+        done = wait_calls(http, "sendMessage", n=2)[-1]["json"]["text"]  # the bot is told when the task ends
+        assert "succeeded" in done and "gpu idle" in done
+        task = svc.get(task_id)
+        assert task.requester == "telegram:tg" and task.packet.callback == ["tg"]
+        assert "succeeded" in say(f"status {task_id}").text and "gpu idle" in say(f"status {task_id}").text
+
+        assert say("do sync").text.startswith("Started t_") and "No action named 'nope'" in say("do nope").text
+        ran = say("run echo summarise the 會議 notes").text
+        assert ran.startswith("Started t_")
+        for _ in range(200):
+            echoed = svc.get(ran.split()[1].rstrip("."))
+            if echoed.status.value == "succeeded":
+                break
+            time.sleep(0.02)
+        assert echoed.summary == "SUMMARISE THE 會議 NOTES"
+
+        # policy still applies, and the bot cannot approve what it asked for
+        waiting = say("run echo deploy the site").text
+        assert "needs approval (rule 'risky')" in waiting
+        assert "own task" in say(f"approve {waiting.split()[0]}").text
+        assert "Refused by policy rule 'no-secrets'" in say("run echo print the secret").text
+        assert "unknown agent" in say("run ghost do things").text
+        for usage in ("run echo", "do", "status", "reject"):
+            assert say(usage).text.startswith("Usage:"), usage
+        assert bot.dispatch(Incoming(sender="666", press="do:action:gpu")).text == "Not allowed."  # the allow-list covers starting work too
+        assert "no task" in say("status t_missing").text
+    finally:
+        svc.stop()
+
+
+def test_line_menu_uses_quick_replies(svc, http):
+    bot = svc.bots["line"]
+    bot.send("Actions on desk", None, [Action(f"act{i}", f"do:action:act{i}") for i in range(5)])
+    message = http.sent("/message/push")[-1]["json"]["messages"]
+    assert len(message) == 1  # no confirm template: that one holds exactly two actions
+    items = message[0]["quickReply"]["items"]
+    assert [i["action"]["data"] for i in items] == [f"do:action:act{i}" for i in range(5)]
+
+
+def test_a_command_is_one_method(svc):
+    """Adding a chat command to a platform (or to all of them) is adding `cmd_<verb>`."""
+    bot = svc.bots["tg"]
+    type(bot).cmd_ping = lambda self, args: "pong " + " ".join(args)
+    try:
+        assert bot.dispatch(Incoming(sender="42", text="/ping a b")).text == "pong a b"
+    finally:
+        del type(bot).cmd_ping

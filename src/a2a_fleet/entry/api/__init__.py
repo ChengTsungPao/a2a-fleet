@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from ...core.conversations import ConversationManager
+from ...conversations import ConversationManager
 from ...net.fleet import Fleet
 from ...net.pairing import PairingManager
 from . import conversations, link, pairing, public, tasks

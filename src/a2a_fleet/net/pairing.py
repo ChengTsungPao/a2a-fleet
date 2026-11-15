@@ -27,11 +27,10 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, Field
 
-from .. import __version__
+from .. import __version__, state
 from ..auth import Authenticator, Principal, hash_token, new_token
 from ..config import Config, PeerConfig, Role, TokenConfig
 from ..core.service import Conflict
-from . import state
 from .fleet import Fleet
 
 CODE_TTL_S = 600

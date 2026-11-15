@@ -6,9 +6,10 @@ import time
 import pytest
 from conftest import ADMIN, OPERATOR, Node, free_port
 
+from a2a_fleet import state
+from a2a_fleet.cli.main import main
 from a2a_fleet.config import load_config
-from a2a_fleet.entry.cli import main
-from a2a_fleet.net import discovery, state
+from a2a_fleet.net import discovery
 
 
 @pytest.fixture
@@ -176,7 +177,7 @@ def _capture_pair(node):
     """`fleet pair` with no code blocks until someone joins; run it against the node directly."""
     import argparse
 
-    from a2a_fleet.entry import cli_setup
+    from a2a_fleet.cli import setup as cli_setup
 
     cli_setup.cmd_pair(argparse.Namespace(config=str(node.config), url=None, code=None, role="operator",
                                           host=None, subnet=None, port=None))

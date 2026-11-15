@@ -7,7 +7,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from ...auth import caller
-from ...core.conversations import ConversationManager, ConversationSpec
+from ...conversations import ConversationManager, ConversationSpec
 
 
 class MessageBody(BaseModel):
