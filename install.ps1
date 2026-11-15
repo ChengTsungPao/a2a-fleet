@@ -15,7 +15,7 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
 
 Write-Host "Installing fleet from $repo ..."
 uv tool install --force --python 3.12 $repo
-if ($LASTEXITCODE -ne 0) { throw "uv tool install failed" }
+if ($LASTEXITCODE -ne 0) { throw "Install failed. If a fleet node is running, stop it first: its files are in use." }
 uv tool update-shell | Out-Null
 
 $fleet = Join-Path (uv tool dir --bin) "fleet.exe"
