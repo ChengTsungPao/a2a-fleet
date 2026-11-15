@@ -178,7 +178,9 @@ class FleetService:
                 return task
             self.store.audit(caller.name, "task.cancel_requested", task.id)
             if task.status is TaskStatus.RUNNING:
-                self._cancel[task.id].set()
+                signal_ = self._cancel.get(task.id)  # gone if the task finished a moment ago
+                if signal_:
+                    signal_.set()
                 return task
             return self._finish(task, TaskStatus.CANCELLED, error=f"cancelled by {caller.name}")
 

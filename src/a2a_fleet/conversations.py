@@ -7,6 +7,13 @@ task on that participant's node, so every turn passes the same policy,
 approval and audit path as any other delegation. Each participant keeps its
 own agent session and is sent only the messages it has not seen.
 
+Two shapes share this machinery:
+
+- a *room*: two or more agents take turns towards a goal;
+- a *direct line*: one remote agent answers messages from an outside speaker,
+  which is how an interactive harness (Claude Code, Codex, Antigravity, ...)
+  in one terminal talks to a harness on another machine (`ask`).
+
 State lives in SQLite after every step, and each turn carries an idempotency
 key, so a restarted node resumes a conversation without repeating a turn and
 a participant whose node is offline is simply waited for. That is the
@@ -33,6 +40,13 @@ log = logging.getLogger("a2a_fleet.conversations")
 ACTIVE = "running"
 MAX_TRANSCRIPT = 40  # messages replayed to a participant without a session
 MAX_RETRIES = 3  # times a turn is re-run after its node restarted mid-turn
+ROOM, DIRECT = "room", "direct"
+# Speakers who are not participants: a person in the UI, or an interactive harness.
+OUTSIDE_SPEAKERS = ("human", "agent")
+
+
+def is_outside(author: str) -> bool:
+    return author.split(":", 1)[0] in OUTSIDE_SPEAKERS and ":" in author
 
 
 class ParticipantSpec(BaseModel):
@@ -52,7 +66,7 @@ class Participant(ParticipantSpec):
 class Message(BaseModel):
     seq: int
     ts: float
-    author: str  # participant name, or "human:<token name>"
+    author: str  # participant name, or "human:<token>" / "agent:<token>" for an outside speaker
     text: str
     task_id: str | None = None
     node: str | None = None
@@ -80,6 +94,7 @@ class ConversationSpec(BaseModel):
 class Conversation(BaseModel):
     id: str = Field(default_factory=lambda: "c_" + uuid.uuid4().hex[:12])
     host_node: str
+    kind: str = ROOM  # room | direct
     status: str = ACTIVE  # running | completed | stopped | failed
     reason: str | None = None  # why it ended
     topic: str
@@ -99,7 +114,7 @@ class Conversation(BaseModel):
     finished_at: float | None = None
 
     def brief(self, since_seq: int = 0) -> dict[str, Any]:
-        return {"conversation_id": self.id, "status": self.status, "reason": self.reason,
+        return {"conversation_id": self.id, "kind": self.kind, "status": self.status, "reason": self.reason,
                 "turn": self.turn, "max_turns": self.max_turns, "current": self.current,
                 "messages": [{"seq": m.seq, "author": m.author, "text": m.text}
                              for m in self.messages if m.seq > since_seq]}
@@ -130,6 +145,14 @@ def build_prompt(conv: Conversation, p: Participant) -> str:
         fresh = [m for m in conv.messages[p.seen:] if m.author != p.name]
         return ("New messages in the conversation since your last turn:\n\n"
                 f"{render(fresh) or '(none)'}\n\nReply with your next message as \"{p.name}\".")
+    if conv.kind == DIRECT:
+        return (
+            f"You are \"{p.name}\" ({p.agent}), working on the machine \"{p.node or conv.host_node}\". "
+            "Someone on another machine (an AI agent in its own terminal, or a person) is talking to you "
+            "directly through a2a-fleet. Answer the messages below. You may use your tools in your working "
+            "directory when that helps. Your reply is sent back to them as written, so make it complete "
+            "and self-contained."
+            f"\n\nMessages:\n\n{render(conv.messages[-MAX_TRANSCRIPT:])}")
     others = "\n".join(f"- {o.name} ({o.agent}" + (f" on {o.node}" if o.node else "") + ")"
                        + (f": {o.role}" if o.role else "") for o in conv.participants if o.name != p.name)
     history = render(conv.messages[-MAX_TRANSCRIPT:])
@@ -182,12 +205,15 @@ class ConversationManager:
         self._drive(conv.id)
         return conv
 
-    def post(self, conv_id: str, text: str, caller: Principal, more_turns: int = 0) -> Conversation:
-        """A human adds a message. `more_turns` re-opens a finished conversation."""
+    def post(self, conv_id: str, text: str, caller: Principal, more_turns: int = 0,
+             speaker: str = "human") -> Conversation:
+        """An outside speaker adds a message. `more_turns` re-opens a finished conversation."""
         caller.require("run")
+        if speaker not in OUTSIDE_SPEAKERS:
+            raise ValueError(f"speaker must be one of {OUTSIDE_SPEAKERS}")
         conv = self.get(conv_id)
         conv.messages.append(Message(seq=len(conv.messages) + 1, ts=time.time(),
-                                     author=f"human:{caller.name}", text=text))
+                                     author=f"{speaker}:{caller.name}", text=text))
         if more_turns > 0:
             conv.max_turns = conv.turn + more_turns  # counted from where the conversation stands now
             if conv.status != ACTIVE:
@@ -198,6 +224,55 @@ class ConversationManager:
         if conv.status == ACTIVE:
             self._drive(conv.id)
         return conv
+
+    # ---- direct line: one harness talks to another ----
+    def ask(self, caller: Principal, message: str, node: str | None = None, agent: str = "claude",
+            thread_id: str | None = None, workdir: str | None = None, speaker: str = "agent") -> Conversation:
+        """Send one message to a remote agent. Without `thread_id` a new direct line is
+        opened; with it, the same agent session continues. Returns at once; the
+        reply is collected with `wait_reply`."""
+        caller.require("run")
+        if thread_id:
+            conv = self.get(thread_id)
+            if conv.kind != DIRECT:
+                raise ValueError(f"'{thread_id}' is a room, not a direct line; use post_message")
+            if conv.status == ACTIVE:
+                raise Conflict("the previous message is still being answered; collect the reply first")
+        else:
+            conv = Conversation(
+                host_node=self.fleet.cfg.node_name, kind=DIRECT, status="completed",
+                reason="waiting for a message", topic=f"Direct line to {agent} on {node or self.fleet.cfg.node_name}",
+                participants=[Participant(name=agent, node=node, agent=agent, workdir=workdir)],
+                max_turns=0, strategy="round_robin", stop_token="",
+                requester=caller.name, requester_role=caller.role)
+            self._save(conv)
+            self.store.audit(caller.name, "conversation.started", None, conversation=conv.id, kind=DIRECT,
+                             participants=[f"{agent}@{node or conv.host_node}"])
+        return self.post(conv.id, message, caller, more_turns=1, speaker=speaker)
+
+    async def wait_reply(self, thread_id: str, wait_s: float) -> dict[str, Any]:
+        """Wait (briefly) for the answer on a direct line.
+
+        status: replied | working | needs_approval | failed. `working` and
+        `needs_approval` mean: call again."""
+        deadline = time.monotonic() + wait_s
+        while True:
+            conv = self.get(thread_id)
+            if conv.status != ACTIVE or time.monotonic() >= deadline:
+                break
+            await asyncio.sleep(min(self.poll_interval, 0.5))
+        last = conv.messages[-1] if conv.messages else None
+        out: dict[str, Any] = {"thread_id": conv.id, "agent": conv.participants[0].agent,
+                               "node": conv.participants[0].node or conv.host_node}
+        if conv.status == ACTIVE:
+            state = (conv.current or {}).get("state")
+            out["status"] = "needs_approval" if state == "pending_approval" else "working"
+            out["detail"] = conv.current
+        elif last is not None and not is_outside(last.author) and conv.status == "completed":
+            out.update(status="replied", reply=last.text, task_id=last.task_id)
+        else:
+            out.update(status="failed", detail=conv.reason)
+        return out
 
     def stop(self, conv_id: str, caller: Principal) -> Conversation:
         caller.require("run")
@@ -224,7 +299,12 @@ class ConversationManager:
             return
         task = asyncio.get_running_loop().create_task(self._run(conv_id))
         self._drivers[conv_id] = task
-        task.add_done_callback(lambda t, c=conv_id: self._drivers.pop(c, None) if self._drivers.get(c) is t else None)
+
+        def forget(done: asyncio.Task) -> None:
+            if self._drivers.get(conv_id) is done:
+                del self._drivers[conv_id]
+
+        task.add_done_callback(forget)
 
     def _end(self, conv: Conversation, status: str, reason: str) -> None:
         conv.status, conv.reason, conv.finished_at, conv.current = status, reason, time.time(), None

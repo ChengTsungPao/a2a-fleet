@@ -4,6 +4,12 @@
 import { ago, api, can, chatAgents, confirmButton, every, fill, guard, h, meta, onlineNodes, option, pill, toast } from "../lib.js";
 
 const who = (p, host) => `${p.agent} on ${p.node || host}`;
+// Speakers who are not participants: "human:<token>" (this UI, the CLI) or
+// "agent:<token>" (an interactive harness using ask_agent).
+const outside = (author) => {
+  const [kind, name] = author.split(":");
+  return name && (kind === "human" || kind === "agent") ? { kind, name } : null;
+};
 
 // ---- list ----
 async function listView(render) {
@@ -13,7 +19,8 @@ async function listView(render) {
       h("p", { class: "muted small" }, "Agents on your machines talk to each other, each turn governed like any task."),
       convs.length ? convs.map((c) => h("a", { class: "card", href: `#/rooms/${c.id}` },
         h("div", { class: "row" }, h("span", { class: "title clamp", style: "flex:1 1 200px" }, c.topic), pill(c.status)),
-        h("div", { class: "chips" }, c.participants.map((p) => h("span", { class: "chip" }, `${p.name} · ${who(p, c.host_node)}`))),
+        h("div", { class: "chips" }, c.kind === "direct" ? h("span", { class: "chip label" }, "direct line") : null,
+          c.participants.map((p) => h("span", { class: "chip" }, `${p.name} · ${who(p, c.host_node)}`))),
         meta(`turn ${c.turn}/${c.max_turns}`, `by ${c.requester}`, ago(c.created_at)),
         c.last_message ? h("div", { class: "small muted clamp", style: "margin-top:6px" }, `${c.last_message.author}: ${c.last_message.text}`) : null))
         : h("div", { class: "empty" }, "No conversations yet. Tap “New conversation” to put two agents in a room."));
@@ -84,16 +91,17 @@ async function roomView(render, id) {
   const composer = h("form", { class: "composer", onsubmit: guard(async (e) => {
     e.preventDefault();
     if (!text.value.trim()) return;
-    await api(`/conversations/${id}/messages`, { method: "POST", body: { text: text.value, more_turns: Number(more.value) } });
+    // On a direct line every message asks for exactly one answer.
+    await api(`/conversations/${id}/messages`, { method: "POST", body: { text: text.value, more_turns: direct ? 1 : Number(more.value) } });
     text.value = ""; more.value = "0"; shown = -1; await draw();
   }) }, text, h("div", { class: "row" }, more, h("button", { class: "primary" }, "Send")));
-  let shown = -1, running = true;
+  let shown = -1, running = true, direct = false;
 
   const bubble = (m, c) => {
-    const human = m.author.startsWith("human:");
+    const out = outside(m.author);
     const p = c.participants.find((x) => x.name === m.author);
-    return h("div", { class: "bubble " + (human ? "human" : "p" + (c.participants.indexOf(p) % 4)) },
-      h("div", { class: "by" }, h("b", {}, human ? m.author.slice(6) + " (you)" : m.author),
+    return h("div", { class: "bubble " + (out ? "human" : "p" + (c.participants.indexOf(p) % 4)) },
+      h("div", { class: "by" }, h("b", {}, out ? `${out.name} (${out.kind === "agent" ? "harness" : "person"})` : m.author),
         p ? h("span", { class: "muted" }, " · " + who({ ...p, node: m.node || p.node }, c.host_node)) : null,
         m.task_id ? h("a", { href: `#/tasks/${m.task_id}/${encodeURIComponent(m.node || c.host_node)}`, class: "muted" }, "log") : null),
       h("div", { class: "summary" }, m.text));
@@ -102,10 +110,12 @@ async function roomView(render, id) {
   const draw = async () => {
     const c = await api(`/conversations/${id}`);
     running = c.status === "running";
+    direct = c.kind === "direct";
+    more.hidden = direct;
     fill(head,
       h("div", { class: "row" }, h("a", { href: "#/rooms", class: "small" }, "← Conversations"), pill(c.status)),
       h("div", { class: "card", style: "margin-top:10px" }, h("div", { class: "summary clamp-long" }, c.topic),
-        meta(`turn ${c.turn}/${c.max_turns}`, `by ${c.requester}`, ago(c.created_at)),
+        meta(direct ? "direct line" : `turn ${c.turn}/${c.max_turns}`, `by ${c.requester}`, ago(c.created_at)),
         h("div", { class: "chips" }, c.participants.map((p, i) => h("span", { class: "chip p" + (i % 4) }, `${p.name} · ${who(p, c.host_node)}`)))));
     if (c.messages.length !== shown) {
       const stick = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
@@ -119,7 +129,8 @@ async function roomView(render, id) {
         cur.state === "waiting_for_node" ? `Waiting for ${cur.participant}'s machine to come online…`
           : cur.state === "pending_approval" ? [`${cur.participant}'s turn needs approval. `, h("a", { href: `#/tasks/${cur.task_id}/${encodeURIComponent(cur.node)}` }, "Review")]
           : [`${cur.participant} is working… `, cur.task_id ? h("a", { href: `#/tasks/${cur.task_id}/${encodeURIComponent(cur.node)}` }, "watch") : null]) : null,
-      !running && c.reason ? h("div", { class: "banner " + (c.status === "failed" ? "bad" : "ok") }, `Ended: ${c.reason}.`) : null,
+      !running && c.reason && !(direct && c.status === "completed")
+        ? h("div", { class: "banner " + (c.status === "failed" ? "bad" : "ok") }, `Ended: ${c.reason}.`) : null,
       running && can("run") ? h("div", { class: "actions" }, confirmButton("Stop conversation", "danger", async () => { await api(`/conversations/${id}/stop`, { method: "POST" }); await draw(); })) : null);
     composer.hidden = !can("run");
   };

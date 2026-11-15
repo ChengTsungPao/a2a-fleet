@@ -129,6 +129,28 @@ def cmd_run(a: argparse.Namespace) -> None:
     sys.exit(0 if task["status"] == "succeeded" else 1)
 
 
+def cmd_ask(a: argparse.Namespace) -> None:
+    """Talk to an agent on another machine from this terminal."""
+    c = _client(a)
+    message = sys.stdin.read() if a.message == "-" else a.message
+    r = _call(c, "POST", "/ask", json={"message": message, "node": a.node, "agent": a.agent,
+                                       "thread_id": a.thread, "workdir": a.workdir, "wait_s": 45}, timeout=70)
+    while r["status"] in ("working", "needs_approval"):
+        if r["status"] == "needs_approval":
+            print("waiting for approval...", file=sys.stderr)
+        r = _call(c, "GET", f"/ask/{r['thread_id']}", params={"wait_s": 45}, timeout=70)
+    print(r.get("reply") or f"failed: {r.get('detail')}")
+    print(f"thread={r['thread_id']} ({r['agent']} on {r['node']})  continue with: --thread {r['thread_id']}",
+          file=sys.stderr)
+    sys.exit(0 if r["status"] == "replied" else 1)
+
+
+def cmd_mcp_stdio(a: argparse.Namespace) -> None:
+    from .mcp_stdio import run
+
+    run(a.url or os.environ.get("FLEET_URL") or "http://127.0.0.1:8765", os.environ.get("FLEET_TOKEN", ""))
+
+
 def cmd_status(a: argparse.Namespace) -> None:
     _show(_call(_client(a), "GET", f"/tasks/{a.task_id}", params={"node": a.node}))
 
@@ -223,6 +245,17 @@ def main(argv: list[str] | None = None) -> None:
         if fn is cmd_decide:
             s.add_argument("--reason", default="")
         s.set_defaults(fn=fn)
+
+    s = sub.add_parser("ask", help="talk to an agent on another machine ('-' reads the message from stdin)")
+    s.add_argument("message")
+    s.add_argument("--node")
+    s.add_argument("--agent", default="claude")
+    s.add_argument("--thread", help="continue an earlier thread")
+    s.add_argument("--workdir")
+    s.set_defaults(fn=cmd_ask)
+
+    s = sub.add_parser("mcp-stdio", help="stdio MCP server that forwards to a node (for any harness)")
+    s.set_defaults(fn=cmd_mcp_stdio)
 
     s = sub.add_parser("ls", help="list tasks")
     s.add_argument("--node")

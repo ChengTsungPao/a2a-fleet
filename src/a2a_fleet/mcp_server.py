@@ -26,8 +26,10 @@ Status `pending_approval` means a human must approve the task; tell the user and
 To continue an earlier remote conversation pass its `session_id` as `resume_session`.
 Delegate multi-step work that needs judgement; the remote agent has its own context.
 Use target_node "auto" (optionally with `requires` labels such as "gpu" or "cloud") to let the fleet choose.
-For a discussion between several agents (for example Claude on one machine and Codex on another),
-use start_conversation, then get_conversation with `since_seq` to read new messages."""
+To talk to an agent on another machine yourself, turn by turn, use ask_agent: it returns the
+reply and a thread_id; pass the thread_id back to continue the same conversation with that agent.
+For a discussion between several other agents (for example Claude on one machine and Codex on
+another), use start_conversation, then get_conversation with `since_seq` to read new messages."""
 
 MAX_WAIT_S = 50  # stay under common MCP client tool timeouts
 
@@ -117,6 +119,38 @@ def build_mcp(fleet: Fleet, conversations: ConversationManager) -> MCPServer:
         p = caller()
         p.require("read")
         return [_brief(t) for t in await fleet.list(node, p, status, min(limit, 100))]
+
+    @mcp.tool()
+    async def ask_agent(message: str, node: str | None = None, agent: str = "claude",
+                        thread_id: str | None = None, workdir: str | None = None, wait_s: int = 45) -> dict[str, Any]:
+        """Talk directly to an agent on another machine and get its reply.
+
+        message: what you want to say or ask. On a new thread the other agent knows nothing about
+            your conversation, so include the context it needs.
+        node: node name from list_nodes ("auto" picks one; omit for the node serving this endpoint).
+        agent: which agent there, e.g. "claude" or "codex".
+        thread_id: pass the thread_id from an earlier reply to continue with the same agent, which
+            then remembers the thread. node/agent/workdir are ignored when continuing.
+        workdir: directory on that node for a new thread; must be inside its allowed_workdirs.
+
+        Returns status "replied" with `reply`, or "working" / "needs_approval": then call get_reply.
+        """
+        conv = conversations.ask(caller(), message, node, agent, thread_id, workdir, speaker="agent")
+        return await conversations.wait_reply(conv.id, min(max(wait_s, 0), MAX_WAIT_S))
+
+    @mcp.tool()
+    async def get_reply(thread_id: str, wait_s: int = 45) -> dict[str, Any]:
+        """Wait up to wait_s (max 50) for the answer to the last ask_agent on this thread."""
+        caller().require("read")
+        return await conversations.wait_reply(thread_id, min(max(wait_s, 0), MAX_WAIT_S))
+
+    @mcp.tool()
+    async def list_conversations(limit: int = 20) -> list[dict[str, Any]]:
+        """Recent rooms and direct lines hosted on this node, newest first, without their messages."""
+        caller().require("read")
+        return [{"conversation_id": c.id, "kind": c.kind, "status": c.status, "topic": c.topic[:200],
+                 "participants": [f"{p.name}={p.agent}@{p.node or c.host_node}" for p in c.participants],
+                 "messages": len(c.messages)} for c in conversations.list(None, min(limit, 100))]
 
     @mcp.tool()
     async def start_conversation(topic: str, participants: list[dict[str, Any]], max_turns: int = 6) -> dict[str, Any]:
