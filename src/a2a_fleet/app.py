@@ -13,7 +13,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 
 import pc_remote
 
-from . import __version__
+from . import __version__, pool
 from .auth import Authenticator, AuthMiddleware, caller
 from .config import Config
 from .conversations import ConversationManager
@@ -100,7 +100,9 @@ def create_app(cfg: Config, link_http: httpx.AsyncClient | None = None) -> Fleet
     app.add_exception_handler(ValueError, _err(422))
     app.add_exception_handler(PeerError, _err(502))
 
+    quotas = pool.enable(cfg, service)  # None unless [pool.quotas] is configured
     app.include_router(build_router(fleet, conversations, pairing))
+    app.include_router(pool.build_router(quotas))
     app.include_router(build_public_router(pairing, fleet))
     if cfg.remote.enabled:
         app.include_router(pc_remote.build_router(cfg.remote, _remote_host(service)))

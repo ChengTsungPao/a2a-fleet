@@ -23,8 +23,9 @@ ALLOWED = {
     "core": {"agents", "auth", "bots", "config", "models"},
     "net": {"core", "auth", "config", "models", "state"},
     "conversations": {"net", "core", "auth", "models"},
+    "pool": {"core", "auth", "config", "models"},          # optional: quotas for a shared node
     "entry": {"conversations", "net", "core", "auth", "config", "models"},
-    "app": {"entry", "conversations", "net", "core", "auth", "config", "pc_remote"},
+    "app": {"entry", "conversations", "net", "core", "pool", "auth", "config", "pc_remote"},
     "cli": {"app", "entry", "net", "core", "auth", "config", "state"},  # the program's main: assembles everything
 }
 
