@@ -456,6 +456,7 @@ flowchart LR
 | 沒有速率限制與用量配額 | 有 token 的人可以無限派工 | 用政策規則要求審批；用量可事後在 Fleet 頁查 |
 | 從聊天機器人派的工作只在 bot 所在的節點執行 | 不能從聊天直接派到別台 | 在該節點上派；或用網頁、CLI、harness |
 | PC Remote 的媒體鍵只有 Windows；剪貼簿、截圖、電源在 macOS / Linux 未實測 | — | — |
+| PC Remote 的「最忙的程序」在背景量測 | 排行最多落後約 20 秒；剛開頁面時先顯示 Measuring… | CPU、記憶體等整體數字是即時的 |
 
 ### 7.5 還沒有的
 
@@ -624,7 +625,7 @@ user_id = "usr-..."
 
 環境：Windows 11，同一台機器上的多個節點。
 
-- **自動化測試**：139 個，Linux、Windows、macOS 的 CI 都跑；程式碼覆蓋率約 93%（沒涵蓋的主要是真的會動到作業系統的剪貼簿、截圖、媒體鍵、電源）。
+- **自動化測試**：144 個，Linux、Windows、macOS 的 CI 都跑；程式碼覆蓋率約 93%（沒涵蓋的主要是真的會動到作業系統的剪貼簿、截圖、媒體鍵、電源）。
 - **安裝與配對**：
   - `install.ps1` 在隔離的位置完整跑過（安裝、`fleet setup` 偵測到真實的 ZeroTier 位址）。
   - 兩個節點綁在真實的 ZeroTier 位址上，`fleet discover` 掃描真實的 /24 子網找到彼此，`fleet pair` 以配對碼配對，之後互相 `fleet ask` 成功；重啟後配對仍在。
@@ -639,6 +640,7 @@ user_id = "usr-..."
 - **自動派工**：`requires: ["gpu"]` 選到帶該標籤的節點。
 - **pc_remote**：狀態、白名單動作、剪貼簿往返（含中文、多行、空字串）、檔案瀏覽與上傳、截圖。
 - **記憶庫**：`memory-hub` 來源對本機實際在跑的 personal-memory-hub 讀出一篇中文標題的 wiki 頁面。
+- **效能**：在有 887 個程序的這台電腦上，PC Remote 狀態頁每次請求 0.3 秒（修正前 17 秒，而且期間整個節點沒有回應）。
 - **Web UI**：兩個應用的每一頁在電腦寬度（1440px）與手機寬度（390px）以無頭瀏覽器操作過，無 console 錯誤、無水平捲動。
 - **Docker 映像**：建置成功並回應 `/healthz`；測試也在 Linux 容器內全部通過。
 
@@ -686,6 +688,7 @@ CI（`.github/workflows/ci.yml`）在 Linux、Windows、macOS 上跑 lint 與全
 | `test_pairing.py` | 配對碼、雙向生效、重啟後保留、錯誤碼鎖定、取消配對、探索 |
 | `test_cli.py` | `fleet` 的每個指令，對真實的本機節點執行 |
 | `test_remote.py` | pc_remote 內嵌與獨立執行、權限、檔案邊界、不依賴 fleet |
+| `test_remote_status.py` | 狀態頁不等待程序排行、CPU 佔比的算法、取樣失敗時保留上一次結果 |
 | `test_bots.py` | bot 樣板的共用規則、各平台的送出內容與簽章驗證、webhook 路由、新增平台的範例 |
 | `test_units.py` | adapter 解析、政策比對、記憶來源、狀態檔、探索、外掛 |
 | `test_review_fixes.py` | 每個在 review 中找到的缺陷各一個回歸測試 |
