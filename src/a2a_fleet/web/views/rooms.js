@@ -88,14 +88,23 @@ async function roomView(render, id) {
   const head = h("div"), thread = h("div", { class: "thread" }), status = h("div");
   const text = submitOnCtrlEnter(h("textarea", { id: "r-say", class: "say", placeholder: "Add your own message…", rows: 2 }));
   const more = h("select", { id: "r-more", "aria-label": "Then continue" }, option("0", "Just add it"), [2, 4, 8].map((n) => option(String(n), `+${n} turns`)));
+  const send = h("button", { class: "primary" }, "Send");
   const composer = h("form", { class: "composer", onsubmit: guard(async (e) => {
     e.preventDefault();
-    if (!text.value.trim()) return;
-    // On a direct line every message asks for exactly one answer.
-    await api(`/conversations/${id}/messages`, { method: "POST", body: { text: text.value, more_turns: direct ? 1 : Number(more.value) } });
-    text.value = ""; more.value = "0"; shown = -1; await draw();
-  }) }, text, h("div", { class: "row" }, more, h("button", { class: "primary" }, "Send")));
-  let shown = -1, running = true, direct = false;
+    if (!text.value.trim() || send.disabled) return;
+    send.disabled = true;
+    try {
+      // On a direct line every message asks for exactly one answer.
+      await api(`/conversations/${id}/messages`, { method: "POST", body: { text: text.value, more_turns: direct ? 1 : Number(more.value) } });
+      text.value = ""; more.value = "0"; shown = -1; toBottom = true;
+    } finally { send.disabled = false; }
+    await draw();
+  }) }, text, h("div", { class: "row" }, more, send));
+  // toBottom: scroll to the newest message on the next draw (first view, and after sending).
+  let shown = -1, running = true, direct = false, toBottom = true, headKey = null;
+  // Built once and only shown or hidden, so a poll never resets its "tap again" state.
+  const stop = h("div", { class: "actions", hidden: true },
+    confirmButton("Stop conversation", "danger", async () => { await api(`/conversations/${id}/stop`, { method: "POST" }); await draw(); }));
 
   const bubble = (m, c) => {
     const out = outside(m.author);
@@ -109,18 +118,20 @@ async function roomView(render, id) {
 
   const draw = async () => {
     const c = await api(`/conversations/${id}`);
+    // Follow new messages only if the reader is already at the bottom (measured before any change).
+    const stick = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
+    const grew = c.messages.length !== shown;
     running = c.status === "running";
     direct = c.kind === "direct";
     more.hidden = direct;
-    fill(head,
+    const key = JSON.stringify([c.status, c.turn, c.max_turns, c.topic, c.participants, ago(c.created_at)]);
+    if (key !== headKey) { headKey = key; fill(head,
       h("div", { class: "row" }, h("a", { href: "#/rooms", class: "small" }, "← Conversations"), pill(c.status)),
       h("div", { class: "card", style: "margin-top:10px" }, h("div", { class: "summary clamp-long" }, c.topic),
         meta(direct ? "direct line" : `turn ${c.turn}/${c.max_turns}`, `by ${c.requester}`, ago(c.created_at)),
-        h("div", { class: "chips" }, c.participants.map((p, i) => h("span", { class: "chip p" + (i % 4) }, `${p.name} · ${who(p, c.host_node)}`)))));
-    if (c.messages.length !== shown) {
-      const stick = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
+        h("div", { class: "chips" }, c.participants.map((p, i) => h("span", { class: "chip p" + (i % 4) }, `${p.name} · ${who(p, c.host_node)}`))))); }
+    if (grew) {
       fill(thread, c.messages.map((m) => bubble(m, c)));
-      if (stick && shown !== -1) window.scrollTo(0, document.body.scrollHeight);
       shown = c.messages.length;
     }
     const cur = c.current;
@@ -130,11 +141,13 @@ async function roomView(render, id) {
           : cur.state === "pending_approval" ? [`${cur.participant}'s turn needs approval. `, h("a", { href: `#/tasks/${cur.task_id}/${encodeURIComponent(cur.node)}` }, "Review")]
           : [`${cur.participant} is working… `, cur.task_id ? h("a", { href: `#/tasks/${cur.task_id}/${encodeURIComponent(cur.node)}` }, "watch") : null]) : null,
       !running && c.reason && !(direct && c.status === "completed")
-        ? h("div", { class: "banner " + (c.status === "failed" ? "bad" : "ok") }, `Ended: ${c.reason}.`) : null,
-      running && can("run") ? h("div", { class: "actions" }, confirmButton("Stop conversation", "danger", async () => { await api(`/conversations/${id}/stop`, { method: "POST" }); await draw(); })) : null);
+        ? h("div", { class: "banner " + (c.status === "failed" ? "bad" : "ok") }, `Ended: ${c.reason}.`) : null);
+    stop.hidden = !(running && can("run"));
     composer.hidden = !can("run");
+    if (grew && (stick || toBottom)) window.scrollTo(0, document.body.scrollHeight);
+    if (grew) toBottom = false;
   };
-  render(head, thread, status, composer);
+  render(head, thread, status, stop, composer);
   await draw();
   every(1500, async () => { if (running) await draw(); });
 }

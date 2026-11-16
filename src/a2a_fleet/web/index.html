@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#0f6d6a">
   <title>Fleet</title>
@@ -23,8 +24,9 @@
     <a href="#/audit" data-tab="audit"><span class="ico">⛓</span>Audit</a>
   </nav>
   <main id="view" tabindex="-1"></main>
-  <a class="fab" href="#/new" aria-label="New task">＋ <span>New task</span></a>
-  <div id="toast" role="status" aria-live="polite" hidden></div>
+  <a class="fab" href="#/new"><span aria-hidden="true">＋</span> <span class="fab-label">New task</span></a>
+  <div id="offline" role="alert" hidden></div>
+  <div id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="/static/app.js"></script>
 </body>
 </html>

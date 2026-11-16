@@ -1,6 +1,6 @@
 // Tasks: the list across nodes, and one task with its result and live log.
 
-import { ACTIVE, ago, api, can, confirmButton, dur, every, fill, guard, h, meta, nodes, option, pill, prefs, taskHref, tasksAcross, toast } from "../lib.js";
+import { ACTIVE, ago, api, can, confirmButton, dur, every, fill, guard, h, hasArmed, meta, nodes, option, pill, prefs, taskHref, tasksAcross, toast } from "../lib.js";
 
 const STATUSES = ["running", "queued", "pending_approval", "succeeded", "failed", "cancelled", "rejected", "timed_out", "expired", "interrupted"];
 
@@ -56,8 +56,10 @@ function prettyLine(line) {
 }
 
 // A log pane that follows the task: appends as bytes arrive, readable or raw.
+// Pulls run one at a time; switching views bumps `gen` so a reply to an older pull is dropped.
+const CHUNKS_PER_PULL = 20;
 function logPane(id, node) {
-  let offset = 0, raw = false, buffer = "";
+  let offset = 0, raw = false, buffer = "", gen = 0, queue = Promise.resolve(), finished = false;
   const el = h("pre", { class: "log", tabIndex: 0 });
   const append = (text) => {
     const stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 30;  // only follow if already at the bottom
@@ -66,46 +68,66 @@ function logPane(id, node) {
     for (const line of lines) el.append(...(raw ? [line + "\n"] : prettyLine(line)));
     if (stick) el.scrollTop = el.scrollHeight;
   };
-  const pull = async () => {
-    for (let i = 0; i < 20; i++) {
+  // Shown when a finished task's log is longer than one pull.
+  const more = h("button", { class: "link", hidden: true, onclick: guard(() => pull()) }, "Load more of the log");
+  const pullOnce = async () => {
+    const mine = gen;
+    more.hidden = true;
+    for (let i = 0; i < CHUNKS_PER_PULL; i++) {
       const c = await api(`/tasks/${id}/log`, { params: { node, offset } });
+      if (mine !== gen) return;
       offset = c.next_offset; if (c.text) append(c.text);
       if (c.eof) { if (buffer) append("\n"); return; }
       if (!c.text) return;
     }
+    more.hidden = !finished;  // a running task's next poll continues where this one stopped
+  };
+  // `done`: the task has finished, so nothing will poll again after this pull.
+  const pull = (done = finished) => {
+    finished = done;
+    const run = queue.catch(() => {}).then(pullOnce);
+    queue = run;
+    return run;
   };
   const toggle = h("button", { class: "link", onclick: guard(async () => {
     raw = !raw; toggle.textContent = raw ? "Show readable" : "Show raw";
-    offset = 0; buffer = ""; el.replaceChildren(); await pull();
+    gen++; offset = 0; buffer = ""; el.replaceChildren(); await pull();
   }) }, "Show raw");
-  return { el, toggle, pull };
+  return { el, toggle, more, pull };
 }
 
-function detailsList(t) {
+function detailsList(t, open) {
   const p = t.packet;
   const rows = [["Task", t.id], ["Workdir", t.workdir], ["Session", t.session_id], ["Exit code", t.exit_code], ["Policy rule", t.policy_rule],
     ["Memory", p.memory_ref.join(", ")], ["Resumed from", p.resume_session], ["Conversation", p.labels?.conversation],
     ["Approval", t.approval && `${t.approval.decision} by ${t.approval.decided_by}${t.approval.reason ? " — " + t.approval.reason : ""}`],
     ["Cost", t.meta.total_cost_usd != null ? "$" + t.meta.total_cost_usd.toFixed(4) : null]];
-  return h("details", {}, h("summary", {}, "Details"), h("dl", { class: "kv card", style: "margin-top:8px" },
+  return h("details", { open }, h("summary", {}, "Details"), h("dl", { class: "kv card", style: "margin-top:8px" },
     rows.filter(([, v]) => v != null && v !== "").flatMap(([k, v]) => [h("dt", {}, k), h("dd", { class: "mono" }, String(v))])));
 }
 
 async function detailView(render, [id, node]) {
-  let lastStatus = null;
+  let lastStatus = null, lastKey = null, durEl = null;
   const head = h("div"), log = logPane(id, node);
   const act = (path, body, done) => guard(async () => { await api(`/tasks/${id}/${path}`, { method: "POST", params: { node }, body }); toast(done); await draw(); });
   const composeHref = (t, extra = "") => `#/new?node=${encodeURIComponent(t.node)}&agent=${encodeURIComponent(t.packet.agent)}&workdir=${encodeURIComponent(t.workdir || "")}${extra}`;
 
   const draw = async () => {
     const t = await api(`/tasks/${id}`, { params: { node } });
-    if (t.status !== lastStatus || ACTIVE.includes(t.status)) {
-      lastStatus = t.status;
+    // Rebuild the summary only when something it shows changed (the run time is updated in
+    // place), and never while a "tap again to confirm" button is waiting for its second tap.
+    const key = JSON.stringify([t.status, t.error, t.summary, t.session_id, t.exit_code, t.approval, t.meta?.total_cost_usd, ago(t.created_at)]);
+    if (key === lastKey || hasArmed(head)) {
+      if (durEl) durEl.textContent = dur(t) || "";
+    } else {
+      lastKey = key; lastStatus = t.status;
       const p = t.packet, active = ACTIVE.includes(t.status), room = p.labels?.conversation;
+      const open = !!head.querySelector("details")?.open;
+      durEl = h("span", {}, dur(t) || "");
       fill(head,
         h("div", { class: "row" }, h("a", { href: room ? `#/rooms/${room}` : "#/tasks", class: "small" }, room ? "← Conversation" : "← Tasks"), pill(t.status)),
         h("div", { class: "card", style: "margin-top:10px" }, h("div", { class: "summary clamp-long" }, p.instruction),
-          meta(`${p.agent} on ${t.node}`, `by ${t.requester}`, ago(t.created_at), dur(t))),
+          meta(`${p.agent} on ${t.node}`, `by ${t.requester}`, ago(t.created_at), durEl)),
         t.status === "pending_approval" ? h("div", { class: "banner warn" }, `Needs approval (rule “${t.policy_rule}”).`,
           can("approve") ? h("div", { class: "actions" },
             h("button", { class: "primary", onclick: act("approval", { decision: "approve" }, "Approved") }, "Approve"),
@@ -116,13 +138,13 @@ async function detailView(render, [id, node]) {
           active ? confirmButton("Cancel task", "danger", act("cancel", null, "Cancel requested")) : null,
           t.session_id ? h("button", { onclick: () => { location.hash = composeHref(t, "&resume=" + t.session_id); } }, "Continue this session") : null,
           !active ? h("button", { onclick: () => { prefs.set("draft", p.instruction); location.hash = composeHref(t); } }, "Run again") : null) : null,
-        detailsList(t));
+        detailsList(t, open));
     }
-    await log.pull();
+    await log.pull(!ACTIVE.includes(t.status));
   };
   // On a wide screen the log sits beside the summary; on a phone it follows it.
   render(h("div", { class: "split" }, head,
-    h("div", { class: "side" }, h("div", { class: "row" }, h("h2", {}, "Log"), log.toggle), log.el)));
+    h("div", { class: "side" }, h("div", { class: "row" }, h("h2", {}, "Log"), log.toggle), log.el, log.more)));
   await draw();
   every(1500, async () => { if (ACTIVE.includes(lastStatus)) await draw(); });
 }

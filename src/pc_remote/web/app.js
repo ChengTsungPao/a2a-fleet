@@ -25,12 +25,27 @@ const token = {
   set(v) { try { v ? localStorage.setItem("fleet.token", v) : localStorage.removeItem("fleet.token"); } catch {} },
 };
 
+// After a few requests in a row cannot reach the computer, say so; the next answer clears it.
+let failures = 0;
+function connection(ok) {
+  failures = ok ? 0 : failures + 1;
+  const b = $("#offline"), down = failures >= 2;
+  if (down === !b.hidden) return;
+  b.textContent = down ? "Connection lost, retrying…" : "";
+  b.hidden = !down;
+}
+const UNREACHABLE = "Could not reach this computer. Check the connection and try again.";
+
 async function call(path, { method = "GET", json, body, params, raw } = {}) {
   const qs = new URLSearchParams(params || {});
-  const r = await fetch(API + path + (qs.size ? "?" + qs : ""), {
-    method, body: json ? JSON.stringify(json) : body,
-    headers: { Authorization: "Bearer " + token.get(), ...(json ? { "Content-Type": "application/json" } : {}) },
-  });
+  let r;
+  try {
+    r = await fetch(API + path + (qs.size ? "?" + qs : ""), {
+      method, body: json ? JSON.stringify(json) : body,
+      headers: { Authorization: "Bearer " + token.get(), ...(json ? { "Content-Type": "application/json" } : {}) },
+    });
+  } catch { connection(false); throw new Error(UNREACHABLE); }
+  connection(true);
   if (r.status === 401) { token.set(""); route(); throw new Error("Signed out"); }
   if (!r.ok) {
     const d = await r.json().catch(() => ({}));
@@ -39,10 +54,15 @@ async function call(path, { method = "GET", json, body, params, raw } = {}) {
   return raw ? r : r.json();
 }
 
+// The live region stays in the page; clearing it first makes a repeated message be announced again.
 function toast(msg) {
   const t = $("#toast");
-  t.textContent = msg; t.hidden = false;
-  clearTimeout(toast.timer); toast.timer = setTimeout(() => (t.hidden = true), 3000);
+  clearTimeout(toast.timer);
+  t.textContent = ""; t.classList.remove("show");
+  toast.timer = setTimeout(() => {
+    t.textContent = msg; t.classList.add("show");
+    toast.timer = setTimeout(() => { t.classList.remove("show"); t.textContent = ""; }, 3000);
+  }, 50);
 }
 const guard = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message); } };
 
@@ -60,6 +80,16 @@ function confirmButton(label, cls, action) {
     await action();
   });
   return b;
+}
+
+// Copy a text box to this device's clipboard. Over plain http (a phone on ZeroTier)
+// navigator.clipboard does not exist, so fall back to selecting the text and copying it.
+async function copyHere(box) {
+  if (window.isSecureContext && navigator.clipboard?.writeText) return navigator.clipboard.writeText(box.value);
+  box.focus(); box.select();
+  const ok = document.execCommand("copy");
+  box.setSelectionRange(box.value.length, box.value.length);
+  if (!ok) throw new Error("This browser blocked copying. Select the text and copy it by hand.");
 }
 
 const size = (n) => n < 1024 ? n + " B" : n < 2 ** 20 ? (n / 1024).toFixed(0) + " KB" : n < 2 ** 30 ? (n / 2 ** 20).toFixed(1) + " MB" : (n / 2 ** 30).toFixed(1) + " GB";
@@ -109,7 +139,9 @@ function loginView() {
   const err = h("p", { class: "small", style: "color:var(--no)" });
   return h("form", { class: "card", style: "max-width:420px;margin:12vh auto 0", onsubmit: async (e) => {
     e.preventDefault();
-    const r = await fetch(API + "/info", { headers: { Authorization: "Bearer " + input.value.trim() } });
+    let r;
+    try { r = await fetch(API + "/info", { headers: { Authorization: "Bearer " + input.value.trim() } }); }
+    catch { err.textContent = UNREACHABLE; return; }
     if (r.ok) { token.set(input.value.trim()); info = null; route(); } else err.textContent = "That token was not accepted.";
   } }, h("h1", {}, "PC Remote"), h("p", { class: "muted small" }, "Paste the access token for this computer."),
     h("label", { htmlFor: "token" }, "Access token"), input, err, h("div", { class: "actions" }, h("button", { class: "primary" }, "Sign in")));
@@ -165,7 +197,7 @@ const VIEWS = {
       h("div", { class: "actions" },
         h("button", { class: "primary", onclick: guard(async () => { const r = await call("/clipboard", { method: "PUT", json: { text: box.value } }); toast(`Sent ${r.chars} characters to the computer`); }) }, "Send to computer"),
         h("button", { onclick: guard(async () => { box.value = (await call("/clipboard")).text; box.oninput(); toast("Fetched from the computer"); }) }, "Get from computer")),
-      h("button", { class: "link", onclick: guard(async () => { await navigator.clipboard.writeText(box.value); toast("Copied on this phone"); }) }, "Copy to this phone's clipboard"));
+      h("button", { class: "link", onclick: guard(async () => { await copyHere(box); toast("Copied on this phone"); }) }, "Copy to this phone's clipboard"));
   },
 
   async files(render) {
