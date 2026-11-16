@@ -10,6 +10,7 @@ import contextvars
 import hashlib
 import hmac
 import json
+import re
 import secrets
 from dataclasses import dataclass
 
@@ -22,6 +23,14 @@ SCOPES: dict[str, frozenset[str]] = {
 }
 
 ON_BEHALF_HEADER = "x-fleet-on-behalf-of"
+_NOT_A_NAME = re.compile(r"[^\w.@-]+")
+
+
+def behalf_name(value: str) -> str:
+    """The on-behalf-of name a forwarder sent, reduced to letters, digits, '_', '.',
+    '@' and '-' (at most 80). A forwarder adds exactly one hop: '>' and control
+    characters become '_', so it cannot claim a longer chain such as "x>admin"."""
+    return _NOT_A_NAME.sub("_", value)[:80] or "_"
 
 
 @dataclass(frozen=True)
@@ -81,6 +90,9 @@ class Authenticator:
         self._tokens = [(h, p) for h, p in self._tokens if p.name != name]
         self._forwarders.discard(name)
 
+    def names(self) -> set[str]:
+        return {p.name for _, p in self._tokens}
+
     def is_forwarder(self, principal: Principal) -> bool:
         return principal.name in self._forwarders
 
@@ -114,7 +126,7 @@ class AuthMiddleware:
         # Ordinary tokens cannot do this, so nobody can rename themselves.
         behalf = headers.get(ON_BEHALF_HEADER)
         if behalf and self.auth.is_forwarder(principal):
-            principal = Principal(f"{principal.name}>{behalf[:80]}", principal.role)
+            principal = Principal(f"{principal.name}>{behalf_name(behalf)}", principal.role)
         reset = current_principal.set(principal)
         try:
             await self.app(scope, receive, send)
