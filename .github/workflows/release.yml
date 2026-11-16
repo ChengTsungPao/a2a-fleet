@@ -1,8 +1,9 @@
 name: Release
 
 # Builds the standalone `fleet` executable for Windows, macOS and Linux.
-# - On a tag like v0.3.0: builds, smoke-tests and attaches the files to a GitHub Release.
-# - Run by hand, or on a pull request that touches packaging: builds and smoke-tests only,
+# - On a tag like v0.3.0: lints and tests that commit, builds, smoke-tests and attaches the
+#   files to a GitHub Release.
+# - Run by hand, or on a pull request that touches packaging: tests, builds and smoke-tests only,
 #   keeping the files as artifacts.
 
 on:
@@ -13,10 +14,14 @@ on:
     paths: ["packaging/**", ".github/workflows/release.yml", "pyproject.toml"]
 
 permissions:
-  contents: write
+  contents: read   # only the release job below may write
 
 jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
   build:
+    needs: test
     strategy:
       fail-fast: false
       matrix:
@@ -31,28 +36,53 @@ jobs:
             asset: fleet-macos-arm64
             built: dist/fleet
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
-      - run: uv sync
+      - run: uv sync --locked
       - name: Build
         run: uv run --with pyinstaller python packaging/build.py
       - name: Smoke test the executable
         shell: bash
+        env:
+          PC_REMOTE_TOKEN: smoke-test-token-0123456789
         run: |
-          set -e
+          set -eo pipefail
+          exe="${{ matrix.built }}"
           export FLEET_HOME="$RUNNER_TEMP/fleet-home"
-          "${{ matrix.built }}" --help > /dev/null
-          "${{ matrix.built }}" setup --bind 127.0.0.1 --port 8765 --node-name ci --workdir "$RUNNER_TEMP/work" > /dev/null
-          "${{ matrix.built }}" serve --log-level warning &
-          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8765/healthz && break || sleep 1; done
+          log="$RUNNER_TEMP/serve.log"
+          remote_log="$RUNNER_TEMP/remote.log"
+          pids=()
+          cleanup() {
+            status=$?
+            for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
+            if [ "$status" -ne 0 ]; then
+              echo "--- fleet serve log ---"; cat "$log" 2>/dev/null || true
+              echo "--- pc-remote serve log ---"; cat "$remote_log" 2>/dev/null || true
+            fi
+          }
+          trap cleanup EXIT
+          wait_for() { for i in $(seq 1 30); do curl -sf -o /dev/null "$1" && return 0; sleep 1; done; return 1; }
+
+          "$exe" --help > /dev/null
+          "$exe" setup --bind 127.0.0.1 --port 8765 --node-name ci --workdir "$RUNNER_TEMP/work" > /dev/null
+          "$exe" serve --log-level warning > "$log" 2>&1 &
+          pids+=($!)
+          wait_for http://127.0.0.1:8765/healthz
           curl -sf http://127.0.0.1:8765/healthz | grep -q '"status":"ok"'
           curl -sf -o /dev/null http://127.0.0.1:8765/static/views/fleet.js
           curl -sf -o /dev/null http://127.0.0.1:8765/remote/
-          "${{ matrix.built }}" nodes | grep -q online
-          "${{ matrix.built }}" pc-remote serve --help > /dev/null
+          "$exe" nodes | grep -q online
+
+          # the stand-alone remote inside the same file, really served
+          "$exe" pc-remote serve --help > /dev/null
+          "$exe" pc-remote serve --port 8771 > "$remote_log" 2>&1 &
+          pids+=($!)
+          wait_for http://127.0.0.1:8771/remote/
+          curl -sf http://127.0.0.1:8771/remote/ | grep -qi '<html'
       - name: Name the file for its platform
         shell: bash
         run: mkdir -p out && cp "${{ matrix.built }}" "out/${{ matrix.asset }}"
@@ -65,17 +95,29 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
+      - name: The tag matches the version in pyproject.toml
+        run: |
+          version=$(uv run --no-project python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match pyproject.toml version $version"
+            exit 1
+          fi
       - run: uv build
       - uses: actions/download-artifact@v4
         with:
           path: out
           merge-multiple: true
-      - name: Checksums
-        run: cd out && sha256sum * > SHA256SUMS
+      - name: Collect every file and its checksum
+        run: |
+          cp dist/*.whl install/get.ps1 install/get.sh out/
+          cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" out/* dist/*.whl install/get.ps1 install/get.sh --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" out/* --generate-notes

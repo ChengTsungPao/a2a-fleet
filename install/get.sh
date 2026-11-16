@@ -7,10 +7,20 @@
 # (stop a running node first).
 set -eu
 repo="${FLEET_REPO:-ChengTsungPao/a2a-fleet}"
-case "$(uname -s)-$(uname -m)" in
+os="$(uname -s)"
+arch="$(uname -m)"
+# A shell running under Rosetta reports x86_64 on an Apple Silicon Mac: use the native build.
+if [ "$os" = Darwin ] && [ "$arch" = x86_64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 1 ]; then
+    arch=arm64
+fi
+case "$os-$arch" in
     Linux-x86_64) asset="fleet-linux-x86_64" ;;
     Darwin-arm64) asset="fleet-macos-arm64" ;;
-    *) echo "No prebuilt executable for $(uname -s) $(uname -m). Build from source with ./install.sh." >&2; exit 1 ;;
+    *)
+        echo "There is no prebuilt fleet executable for $os $arch (only Linux x86_64 and Apple Silicon macOS)." >&2
+        echo "Install from source instead (needs no Python; it installs uv, which fetches one):" >&2
+        echo "  git clone https://github.com/$repo && cd a2a-fleet && ./install.sh" >&2
+        exit 1 ;;
 esac
 dir="$HOME/.local/bin"
 mkdir -p "$dir"
