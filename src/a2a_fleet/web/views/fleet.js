@@ -1,11 +1,10 @@
 // Fleet: which machines exist, are they alive and busy, what they consumed,
 // and (for admins) pairing a new computer.
 
-import { api, can, every, fill, forgetNodes, guard, h, meta, nodes, pill, seconds, taskHref, toast } from "../lib.js";
+import { api, can, every, fill, forgetNodes, guard, h, meta, nodes, pill, remoteHref, seconds, taskHref, toast } from "../lib.js";
 
 function remoteLink(n) {
-  if (!n.remote?.length) return null;
-  const href = n.self ? "/remote/" : n.url ? n.url.replace(/\/$/, "") + "/remote/" : null;
+  const href = remoteHref(n);
   return href ? h("a", { class: "chip linkchip", href }, "Control this PC →") : null;
 }
 
@@ -52,31 +51,38 @@ function usageTable(rows) {
 // does not wipe a code that is being shown or typed.
 function pairingCard(onPaired) {
   const body = h("div");
+  // One status poll at most, stopped whenever the card leaves the "showing a code" state.
+  let poll = null;
+  const stopPoll = () => { clearInterval(poll); poll = null; };
   const done = (name) => { toast(`Paired with ${name}`); forgetNodes(); reset(); onPaired(); };
-  const reset = () => fill(body,
+  const reset = () => { stopPoll(); fill(body,
     h("p", { class: "muted small", style: "margin:6px 0 10px" }, "Both computers must be on the same ZeroTier network and running fleet."),
     h("div", { class: "actions" },
       h("button", { onclick: guard(showCode) }, "Show a code here"),
-      h("button", { onclick: () => joinForm() }, "Enter a code from the other computer")));
+      h("button", { onclick: () => joinForm() }, "Enter a code from the other computer"))); };
 
   async function showCode() {
+    stopPoll();
     const w = await api("/pair/open", { method: "POST", body: { role: "operator" } });
     fill(body,
       h("div", { class: "paircode" }, w.code),
       h("p", { class: "muted small" }, "On the other computer run ", h("code", {}, `fleet pair ${w.code}`),
         ", or choose “Enter a code” in its Fleet page. The code works once, for 10 minutes."),
       h("button", { class: "link", onclick: reset }, "Cancel"));
-    const poll = setInterval(async () => {
-      if (!body.isConnected) return clearInterval(poll);
+    stopPoll();
+    const mine = poll = setInterval(async () => {
+      if (!body.isConnected) return stopPoll();
       try {
         const s = await api("/pair/status");
-        if (s.last_paired) { clearInterval(poll); done(s.last_paired); }
-        else if (!s.open) { clearInterval(poll); toast("The code expired. Show a new one."); reset(); }
-      } catch { clearInterval(poll); }
+        if (mine !== poll) return;  // cancelled while the request was in flight
+        if (s.last_paired) done(s.last_paired);
+        else if (!s.open) { toast("The code expired. Show a new one."); reset(); }
+      } catch { if (mine === poll) stopPoll(); }
     }, 2000);
   }
 
   function joinForm() {
+    stopPoll();
     const code = h("input", { id: "pair-code", placeholder: "123-456", inputMode: "numeric", autocomplete: "off", required: true });
     const address = h("input", { id: "pair-url", placeholder: "http://10.147.0.2:8765", autocapitalize: "off", spellcheck: false });
     const found = h("div");
