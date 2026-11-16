@@ -38,28 +38,67 @@ export const prefs = {
 export class ApiError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 export const session = { me: null, onSignedOut: () => {} };
 
+// A readable reason for a failed request: the server's text, a 422 field list, or the status.
+export function errorText(status, detail) {
+  if (typeof detail === "string" && detail) return detail;
+  if (Array.isArray(detail) && detail.length) {
+    return detail.map((d) => {
+      const field = (d?.loc || []).filter((x) => x !== "body" && x !== "query").join(".");
+      return (field ? field + ": " : "") + (d?.msg || "invalid value");
+    }).join("; ");
+  }
+  return `Request failed (${status})`;
+}
+
+// After a few requests in a row cannot reach the node, say so; the next answer clears it.
+const link = { failures: 0 };
+function connection(ok) {
+  link.failures = ok ? 0 : link.failures + 1;
+  const b = $("#offline");
+  if (!b) return;
+  const down = link.failures >= 2;
+  if (down === !b.hidden) return;
+  b.textContent = down ? "Connection lost, retrying…" : "";
+  b.hidden = !down;
+}
+
 export async function api(path, { method = "GET", body, params } = {}) {
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(params || {})) if (v != null && v !== "") qs.append(k, v);
-  const r = await fetch("/api/v1" + path + (qs.size ? "?" + qs : ""), {
-    method,
-    headers: { Authorization: "Bearer " + prefs.get("token"), ...(body ? { "Content-Type": "application/json" } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  let r;
+  try {
+    r = await fetch("/api/v1" + path + (qs.size ? "?" + qs : ""), {
+      method,
+      headers: { Authorization: "Bearer " + prefs.get("token"), ...(body ? { "Content-Type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    connection(false);
+    throw new ApiError(0, "Could not reach this node. Check the connection and try again.");
+  }
+  connection(true);
   if (r.status === 401) { prefs.set("token", null); session.me = null; session.onSignedOut(); throw new ApiError(401, "Signed out"); }
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new ApiError(r.status, typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail));
-  return data;
+  const data = await r.json().catch(() => null);
+  if (!r.ok) throw new ApiError(r.status, errorText(r.status, data?.detail));
+  return data ?? {};
 }
 export const can = (scope) => !!session.me?.scopes.includes(scope);
 
+// The live region stays in the page; clearing it first makes a repeated message be announced again.
 export function toast(msg) {
   const t = $("#toast");
-  t.textContent = msg; t.hidden = false;
-  clearTimeout(toast.timer); toast.timer = setTimeout(() => (t.hidden = true), 3500);
+  clearTimeout(toast.timer);
+  t.textContent = ""; t.classList.remove("show");
+  toast.timer = setTimeout(() => {
+    t.textContent = msg; t.classList.add("show");
+    toast.timer = setTimeout(() => { t.classList.remove("show"); t.textContent = ""; }, 3500);
+  }, 50);
 }
 // Wrap an event handler so a failed request shows its reason instead of failing silently.
 export const guard = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { if (e.status !== 401) toast(e.message); } };
+
+// True while a "tap again to confirm" button is waiting inside el: redrawing it would disarm it.
+export const hasArmed = (el) => !!el?.querySelector("button.armed");
 
 // Destructive buttons ask for a second tap within 4 seconds instead of a dialog.
 export function confirmButton(label, cls, action) {
@@ -94,6 +133,26 @@ export const seconds = (s) => (s < 60 ? Math.round(s) + "s" : s < 3600 ? Math.fl
 export const dur = (t) => (t.started_at ? seconds((t.finished_at || Date.now() / 1000) - t.started_at) : null);
 export const taskHref = (t) => `#/tasks/${t.id}/${encodeURIComponent(t.node)}`;
 
+// Link to a node's PC Remote page. The URL comes from a peer, so only http(s) is allowed
+// (a "javascript:" URL would run in this page and could read the stored token).
+export function remoteHref(n) {
+  if (!n.remote?.length) return null;
+  if (n.self) return "/remote/";
+  let u;
+  try { u = new URL(n.url); } catch { return null; }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+  return u.origin + u.pathname.replace(/\/+$/, "") + "/remote/";
+}
+
+// A random UUID v4 that also works over plain http, where crypto.randomUUID is missing.
+export function uuid() {
+  if (globalThis.crypto?.randomUUID) { try { return crypto.randomUUID(); } catch {} }
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+  const x = [...b].map((v) => v.toString(16).padStart(2, "0")).join("");
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
+}
+
 // ---- fleet data shared by several views ----
 let nodesCache = { at: 0, list: [] };
 export async function nodes(force) {
@@ -113,8 +172,14 @@ export async function tasksAcross(node, status, limit = 50) {
 }
 
 // ---- polling: tied to the current page, paused while the tab is hidden ----
-const page = { gen: 0, timers: [] };
-export function newPage() { page.gen++; page.timers.forEach(clearTimeout); page.timers = []; return page.gen; }
+const page = { gen: 0, timers: [], cleanups: [] };
+export function newPage() {
+  page.gen++; page.timers.forEach(clearTimeout); page.timers = [];
+  page.cleanups.splice(0).forEach((fn) => { try { fn(); } catch {} });
+  return page.gen;
+}
+// Run fn when the user leaves the current page (observers, listeners).
+export const onLeave = (fn) => page.cleanups.push(fn);
 export const isCurrent = (gen) => gen === page.gen;
 export function every(ms, fn) {
   const mine = page.gen;

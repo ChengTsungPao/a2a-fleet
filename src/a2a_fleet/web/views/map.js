@@ -2,7 +2,7 @@
 // Rows: cloud hubs on top, this node in the middle, the other machines below.
 // Nodes reported only by a peer (one hop away) are drawn dashed.
 
-import { every, fill, h, meta, nodes, pill, prefs } from "../lib.js";
+import { every, fill, h, meta, nodes, onLeave, pill, prefs, remoteHref } from "../lib.js";
 
 const NS = "http://www.w3.org/2000/svg";
 function svg(tag, attrs = {}, ...kids) {
@@ -27,6 +27,23 @@ export function buildGraph(list) {
   const all = [...byName.values()];
   if (!all.some((n) => n.kind === "cloud")) all.push({ name: "Cloud hub", placeholder: true, kind: "cloud", online: null });
   return { nodes: all, links: [...links.values()] };
+}
+
+// Shorten a text element with "…" until it fits in max pixels (needs the element in the page).
+function fit(text, max) {
+  const full = text.textContent;
+  if (max <= 0 || text.getComputedTextLength() <= max) return;
+  let n = full.length;
+  while (n > 1 && text.getComputedTextLength() > max) text.textContent = full.slice(0, --n) + "…";
+}
+
+// Names, kinds and the second line are measured after drawing, so they never overlap at any width.
+function fitLabels(root) {
+  for (const g of root.querySelectorAll(".node")) {
+    const w = Number(g.dataset.w), name = g.querySelector(".name"), kind = g.querySelector(".kind");
+    fit(name, w - 10 - kind.getComputedTextLength() - 8 - 26);
+    fit(g.querySelector(".sub"), w - 22);
+  }
 }
 
 // Three bands; a band wraps onto more rows when the screen is narrow.
@@ -73,10 +90,12 @@ function drawMap(list, width, selected, onSelect) {
     const p = pos.get(n.name);
     const state = n.placeholder ? "planned" : n.online === true ? "online" : n.online === false ? "offline" : "unknown";
     const sub = n.placeholder ? "not open yet" : !n.known ? "seen through a peer" : n.online ? `${n.running}/${n.max_concurrent_tasks} running · ${n.agents.filter((a) => a.available).length} agents` : "offline";
-    const g = svg("g", { class: `node ${state}` + (n.name === selected ? " selected" : ""), transform: `translate(${p.x},${p.y})`, tabindex: n.placeholder ? null : 0, role: n.placeholder ? null : "button", "aria-label": `${n.name}, ${state}` },
+    const g = svg("g", { class: `node ${state}` + (n.name === selected ? " selected" : ""), transform: `translate(${p.x},${p.y})`,
+      "data-name": n.name, "data-w": p.w, tabindex: n.placeholder ? null : 0, role: n.placeholder ? null : "button",
+      "aria-pressed": n.placeholder ? null : String(n.name === selected), "aria-label": `${n.name}, ${n.self ? "this node, " : ""}${state}` },
       svg("rect", { width: p.w, height: p.h, rx: 10 }),
       svg("circle", { cx: 14, cy: 20, r: 5, class: "dot" }),
-      svg("text", { x: 26, y: 25, class: "name" }, n.name.length > 17 ? n.name.slice(0, 16) + "…" : n.name),
+      svg("text", { x: 26, y: 25, class: "name" }, n.name),
       svg("text", { x: p.w - 10, y: 24, "text-anchor": "end", class: "kind" }, n.self ? "you" : n.kind),
       svg("text", { x: 12, y: 46, class: "sub" }, sub));
     if (!n.placeholder) {
@@ -85,7 +104,7 @@ function drawMap(list, width, selected, onSelect) {
     }
     return g;
   });
-  return { el: svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, class: "fleetmap", role: "img", "aria-label": "Map of fleet nodes and their connections" }, edges, boxes), graph };
+  return { el: svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, class: "fleetmap", role: "group", "aria-label": "Map of fleet nodes and their connections" }, edges, boxes), graph };
 }
 
 function details(n, graph) {
@@ -105,18 +124,32 @@ function details(n, graph) {
       meta("Connected to: " + (linked.join(", ") || "nothing yet")),
       h("div", { class: "actions" },
         h("button", { onclick: () => { prefs.set("f.node", n.name); location.hash = "#/tasks"; } }, "Tasks on this node"),
-        n.remote?.length && (n.self || n.url) ? h("a", { class: "btn", href: n.self ? "/remote/" : n.url.replace(/\/$/, "") + "/remote/" }, "Control this PC") : null),
+        remoteHref(n) ? h("a", { class: "btn", href: remoteHref(n) }, "Control this PC") : null),
     ] : meta(n.error || "unreachable"));
 }
 
 export async function view(render) {
   const box = h("div", { class: "mapbox" }), panel = h("div");
-  let list = [], selected = null, lastWidth = 0;
-  const paint = () => {
-    lastWidth = Math.max(300, box.clientWidth || 360);
-    const { el, graph } = drawMap(list, lastWidth, selected, (name) => { selected = name; paint(); });
-    fill(box, el);
+  let list = [], selected = null, lastWidth = 0, graph = null;
+  // Selecting a node only restyles the drawing, so keyboard focus stays on that node.
+  const select = (name) => {
+    selected = name;
+    for (const g of box.querySelectorAll(".node[role=button]")) {
+      const on = g.dataset.name === name;
+      g.classList.toggle("selected", on); g.setAttribute("aria-pressed", String(on));
+    }
     fill(panel, details(graph.nodes.find((n) => n.name === selected), graph));
+  };
+  const paint = () => {
+    const focused = box.contains(document.activeElement) ? document.activeElement.dataset?.name : null;
+    lastWidth = Math.max(300, box.clientWidth || 360);
+    const drawn = drawMap(list, lastWidth, selected, select);
+    graph = drawn.graph;
+    fill(box, drawn.el);
+    fitLabels(drawn.el);
+    fill(panel, details(graph.nodes.find((n) => n.name === selected), graph));
+    // A refresh replaces the drawing; put focus back on the node that had it.
+    if (focused != null) [...box.querySelectorAll(".node[tabindex]")].find((g) => g.dataset.name === focused)?.focus({ preventScroll: true });
   };
   const draw = async () => { list = await nodes(true); paint(); };
   render(h("h1", {}, "Map"),
@@ -126,6 +159,8 @@ export async function view(render) {
       h("span", { class: "lg unknown" }, "seen through a peer"), h("span", { class: "lg planned" }, "not set up")),
     panel);
   await draw();
-  new ResizeObserver(() => { if (Math.abs((box.clientWidth || 0) - lastWidth) > 24) paint(); }).observe(box);
+  const resize = new ResizeObserver(() => { if (Math.abs((box.clientWidth || 0) - lastWidth) > 24) paint(); });
+  resize.observe(box);
+  onLeave(() => resize.disconnect());
   every(10000, draw);
 }
