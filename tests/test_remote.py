@@ -37,7 +37,8 @@ def test_info_and_status(client):
     info = client.get(f"{R}/info", headers=H(VIEWER)).json()
     assert info["actions"] == ["say"] and info["power"] == ["lock"] and info["can_upload"]
     s = client.get(f"{R}/status", headers=H(VIEWER)).json()
-    assert s["cpu"]["cores"] >= 1 and s["memory"]["total_gb"] > 0 and s["top_processes"]
+    assert s["cpu"]["cores"] >= 1 and s["memory"]["total_gb"] > 0
+    assert "top_processes" in s and "top_processes_age_s" in s  # the ranking itself is measured in the background
     assert client.get(f"{R}/status").status_code == 401
     assert client.get("/remote/").status_code == 200  # the page itself holds no data
 

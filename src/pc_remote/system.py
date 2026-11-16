@@ -27,6 +27,9 @@ def _run(argv: list[str], input_text: str | None = None, timeout: int = 15) -> s
                           errors="replace", timeout=timeout, **_NO_WINDOW)
 
 
+_PS = ["powershell", "-NoProfile", "-NonInteractive", "-Command"]
+
+
 # ---- status ----
 def _gpus() -> list[dict[str, Any]]:
     if not shutil.which("nvidia-smi"):
@@ -46,14 +49,14 @@ def _gpus() -> list[dict[str, Any]]:
     return gpus
 
 
-STATUS_TTL_S = 2.0
+STATUS_TTL_S = 2.0  # several open pages share one sample
+PROCESS_TTL_S = 20.0  # how stale the process ranking may get before it is re-sampled
 _status_cache: tuple[float, dict[str, Any]] | None = None
 _status_lock = threading.Lock()
 
 
 def status() -> dict[str, Any]:
-    """Machine status. Sampling walks every process and waits 0.3s, so the result
-    is shared for a couple of seconds: several open pages cost one sample."""
+    """Machine status: load, memory, disks, battery, GPUs, and the busiest processes."""
     global _status_cache
     with _status_lock:
         if _status_cache and time.monotonic() - _status_cache[0] < STATUS_TTL_S:
@@ -63,27 +66,89 @@ def status() -> dict[str, Any]:
         return fresh
 
 
-def _sample_status() -> dict[str, Any]:
-    psutil.cpu_percent(interval=None)
-    for p in psutil.process_iter():
+def _snapshot_processes() -> list[tuple[int, str, float | None, int]]:
+    """Every process as (pid, name, CPU seconds used so far or None, resident bytes).
+
+    On Windows this asks PowerShell in a child process. Querying each process
+    through psutil there takes milliseconds apiece *while holding the
+    interpreter lock*, which froze the whole server for seconds on a machine
+    with ~900 processes; a child process costs under a second and blocks nothing.
+    """
+    if WIN:
+        script = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; $inv=[Globalization.CultureInfo]::InvariantCulture; "
+                  "Get-Process | ForEach-Object { $c = if ($null -ne $_.CPU) { $_.CPU.ToString($inv) } else { '' }; "
+                  "'{0}|{1}|{2}|{3}' -f $_.Id, $_.ProcessName, $c, $_.WorkingSet64 }")
+        rows = []
+        for line in _run([*_PS, script], timeout=60).stdout.splitlines():
+            pid, _, rest = line.partition("|")
+            name, cpu, rss = (rest.rsplit("|", 2) + ["", ""])[:3]
+            if pid.isdigit() and int(pid):
+                rows.append((int(pid), name or "?", float(cpu) if cpu else None, int(rss) if rss.isdigit() else 0))
+        return rows
+    rows = []
+    for proc in psutil.process_iter(["pid", "name", "cpu_times", "memory_info"]):
+        info = proc.info
+        if info["pid"]:
+            times = info["cpu_times"]
+            rows.append((info["pid"], info["name"] or "?", times.user + times.system if times else None,
+                         info["memory_info"].rss if info["memory_info"] else 0))
+    return rows
+
+
+class ProcessRanking:
+    """The busiest processes, measured off the request path.
+
+    One background pass at a time takes a snapshot of CPU seconds per process
+    and compares it with the previous snapshot. Requests get the last finished
+    ranking immediately; until a second pass can measure CPU, the ranking is
+    by memory.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._previous: dict[int, float] = {}  # pid -> CPU seconds at the last pass
+        self._previous_at = 0.0
+        self._ranking: list[dict[str, Any]] = []
+        self._ranked_at: float | None = None
+        self._sampling = False
+
+    def get(self) -> tuple[list[dict[str, Any]], float | None]:
+        """(ranking, its age in seconds or None if no pass has finished). Never waits for sampling."""
+        with self._lock:
+            age = None if self._ranked_at is None else time.monotonic() - self._ranked_at
+            if not self._sampling and (age is None or age > PROCESS_TTL_S):
+                self._sampling = True
+                threading.Thread(target=self._sample, name="pc-remote-processes", daemon=True).start()
+            return self._ranking, age
+
+    def _sample(self) -> None:
         try:
-            p.cpu_percent(None)  # prime per-process counters
-        except psutil.Error:
+            now, cores = time.monotonic(), psutil.cpu_count() or 1
+            elapsed, current, rows = now - self._previous_at, {}, []
+            for pid, name, used, rss in _snapshot_processes():
+                before = self._previous.get(pid)
+                cpu = 0.0
+                if used is not None:
+                    current[pid] = used
+                    if before is not None and elapsed > 0:
+                        cpu = max(0.0, used - before) / elapsed / cores * 100
+                rows.append({"pid": pid, "name": name, "cpu_percent": round(cpu, 1), "memory_mb": round(rss / 2**20)})
+            rows.sort(key=lambda r: (r["cpu_percent"], r["memory_mb"]), reverse=True)
+            with self._lock:
+                self._previous, self._previous_at = current, now
+                self._ranking, self._ranked_at = rows[:8], time.monotonic()
+        except Exception:  # a failed pass keeps the previous ranking; the next request retries
             pass
-    time.sleep(0.3)
-    cpu = psutil.cpu_percent(interval=None)
+        finally:
+            with self._lock:
+                self._sampling = False
+
+
+_processes = ProcessRanking()
+
+
+def _sample_status() -> dict[str, Any]:
     cores = psutil.cpu_count() or 1
-    procs = []
-    for p in psutil.process_iter(["pid", "name", "memory_info"]):
-        try:
-            if p.info["pid"] == 0:
-                continue
-            procs.append({"pid": p.info["pid"], "name": p.info["name"] or "?",
-                          "cpu_percent": round(p.cpu_percent(None) / cores, 1),
-                          "memory_mb": round((p.info["memory_info"].rss if p.info["memory_info"] else 0) / 2**20)})
-        except psutil.Error:
-            continue
-    procs.sort(key=lambda x: (x["cpu_percent"], x["memory_mb"]), reverse=True)
     mem = psutil.virtual_memory()
     disks = []
     for part in psutil.disk_partitions(all=False):
@@ -94,22 +159,24 @@ def _sample_status() -> dict[str, Any]:
         disks.append({"mount": part.mountpoint, "total_gb": round(u.total / 2**30, 1),
                       "used_gb": round(u.used / 2**30, 1), "percent": u.percent})
     battery = psutil.sensors_battery() if hasattr(psutil, "sensors_battery") else None
+    top, age = _processes.get()
     return {
         "hostname": platform.node(), "platform": platform.system(), "release": platform.release(),
         "uptime_s": int(time.time() - psutil.boot_time()),
-        "cpu": {"percent": cpu, "cores": cores},
+        # measured over a short fixed window, so it means the same on every request
+        "cpu": {"percent": psutil.cpu_percent(interval=0.2), "cores": cores},
         "memory": {"total_gb": round(mem.total / 2**30, 1), "used_gb": round(mem.used / 2**30, 1),
                    "percent": mem.percent},
         "disks": disks,
         "battery": ({"percent": round(battery.percent), "plugged": bool(battery.power_plugged)}
                     if battery else None),
         "gpus": _gpus(),
-        "top_processes": procs[:8],
+        "top_processes": top,
+        "top_processes_age_s": None if age is None else round(age, 1),  # None: the first sample is still running
     }
 
 
 # ---- clipboard ----
-_PS = ["powershell", "-NoProfile", "-NonInteractive", "-Command"]
 
 
 def clipboard_get() -> str:
