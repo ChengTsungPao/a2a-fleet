@@ -129,7 +129,9 @@ const VIEWS = {
           s.disks.map((d) => h("div", { class: "card stat" }, h("div", { class: "muted small" }, `Disk ${d.mount} · ${d.used_gb}/${d.total_gb} GB`), h("b", {}, Math.round(d.percent) + "%"), meter(d.percent)))),
         h("p", { class: "muted small" }, `${s.platform} ${s.release} · up ${uptime(s.uptime_s)}`),
         h("h2", {}, "Busiest processes"),
-        h("div", { class: "card" }, h("table", {}, h("tr", {}, h("th", {}, "Process"), h("th", { class: "num" }, "CPU"), h("th", { class: "num" }, "Memory")),
+        s.top_processes_age_s == null
+          ? h("div", { class: "card muted small" }, "Measuring… the first ranking takes a few seconds on a busy computer.")
+          : h("div", { class: "card" }, h("table", {}, h("tr", {}, h("th", {}, "Process"), h("th", { class: "num" }, "CPU"), h("th", { class: "num" }, "Memory")),
           s.top_processes.map((p) => h("tr", {}, h("td", { class: "name" }, p.name), h("td", { class: "num" }, p.cpu_percent + "%"), h("td", { class: "num" }, p.memory_mb + " MB"))))));
     };
     await draw();
