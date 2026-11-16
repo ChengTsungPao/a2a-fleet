@@ -77,7 +77,7 @@ class Conversation(BaseModel):
     turn_timeout_s: int | None = None
     labels: dict[str, str] = {}
     turn: int = 0
-    attempt: int = 0  # bumped when a failed conversation is re-opened, so the turn is retried
+    attempt: int = 0  # bumped when a stopped or failed conversation is re-opened, so the turn is retried
     messages: list[Message] = []
     current: dict[str, Any] | None = None  # the turn in flight: participant, node, task_id, state
     requester: str
