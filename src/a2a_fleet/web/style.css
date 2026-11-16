@@ -36,7 +36,7 @@ h2 { font-size: 13px; margin: 20px 0 8px; color: var(--muted); font-weight: 600;
 .who { font-size: 13px; color: var(--muted); }
 .who button { margin-left: 8px; }
 
-.tabs { position: fixed; inset: auto 0 0; z-index: 5; display: grid; grid-template-columns: repeat(5, 1fr);
+.tabs { position: fixed; inset: auto 0 0; z-index: 5; display: grid; grid-template-columns: repeat(6, 1fr);
   height: calc(var(--tabs-h) + env(safe-area-inset-bottom, 0px)); padding-bottom: env(safe-area-inset-bottom, 0px);
   background: var(--surface); border-top: 1px solid var(--line); }
 .tabs a { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
@@ -140,6 +140,33 @@ a.plain { color: inherit; text-decoration: none; display: block; }
 .composer .say { min-height: 64px; }
 .composer .row { margin-top: 8px; flex-wrap: nowrap; }
 .composer select { flex: 1; } .composer button { flex: 0 0 auto; }
+
+/* Map: an SVG drawn from theme tokens, so it follows light and dark mode. */
+.mapbox { overflow-x: auto; margin: 6px 0 4px; }
+.fleetmap { display: block; max-width: none; }
+.fleetmap .edge path { stroke: var(--muted); stroke-width: 1.6; }
+.fleetmap .edge.dashed path { stroke-dasharray: 6 5; }
+.fleetmap .edge.down path { stroke: var(--no); opacity: .6; }
+.fleetmap .edge text { fill: var(--muted); font: 11px var(--mono); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
+.fleetmap .node rect { fill: var(--surface); stroke: var(--line); stroke-width: 1.5; }
+.fleetmap .node[role="button"] { cursor: pointer; }
+.fleetmap .node.selected rect { stroke: var(--accent); stroke-width: 2.5; }
+.fleetmap .node:focus-visible { outline: none; }
+.fleetmap .node:focus-visible rect { stroke: var(--accent); stroke-width: 2.5; }
+.fleetmap .node.online rect { stroke: var(--go); }
+.fleetmap .node.offline rect { stroke: var(--no); }
+.fleetmap .node.unknown rect, .fleetmap .node.planned rect { stroke-dasharray: 5 4; fill: none; }
+.fleetmap .dot { fill: var(--muted); }
+.fleetmap .online .dot { fill: var(--go); } .fleetmap .offline .dot { fill: var(--no); }
+.fleetmap .name { fill: var(--fg); font: 600 14px var(--body); }
+.fleetmap .kind { fill: var(--muted); font: 10px var(--body); letter-spacing: .05em; text-transform: uppercase; }
+.fleetmap .sub { fill: var(--muted); font: 11.5px var(--body); }
+.maplegend { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
+.maplegend .lg::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 3px; border: 1.5px solid var(--muted); vertical-align: -1px; }
+.maplegend .lg.online::before { border-color: var(--go); } .maplegend .lg.offline::before { border-color: var(--no); }
+.maplegend .lg.unknown::before, .maplegend .lg.planned::before { border-style: dashed; }
+a.btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+@media (max-width: 899px) { .tabs a { font-size: 11px; } }
 
 /* Pairing */
 .pairing > summary { margin: 0; font-weight: 600; color: var(--fg); font-size: 15px; }

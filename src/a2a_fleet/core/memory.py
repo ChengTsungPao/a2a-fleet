@@ -93,7 +93,7 @@ def _memory_hub_provider(cfg: MemoryProviderConfig, namespace: str, key: str) ->
 
 class MemoryResolver:
     def __init__(self, providers: list[MemoryProviderConfig]):
-        self.providers = providers
+        self.providers = [p for p in providers if p.enabled]
 
     def _locate(self, ref: str) -> tuple[MemoryProviderConfig, str, str]:
         """Check a reference's shape and find the provider that serves it."""
