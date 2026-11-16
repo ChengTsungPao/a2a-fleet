@@ -191,6 +191,7 @@ flowchart TB
 | 手機或另一台電腦操作這台電腦 | `pc_remote`（可單獨執行 `pc-remote serve`） | 整個 fleet |
 | 聊天軟體通知與審批 | `core` + `bots`（Telegram 不需要公開網址） | 其他節點、雲端 |
 | 從外面連回家、跨 NAT | 再加一台 hub 與 `uplinks` | 只有這裡才需要雲端 |
+| 把機器分給別人用並限制用量 | 再加 `pool`（`[pool.quotas]`） | 雲端（跨節點的總額度才需要） |
 
 對應到設定檔：沒有 `[[peers]]` 就是單機；沒有 `[[uplinks]]` 就不碰雲端；`[remote] enabled = false` 就沒有電腦控制；沒有 `[notifiers.*]` 就沒有聊天機器人。每一項都是「不設定就不存在」，而不是「要另外關掉」。
 
@@ -316,6 +317,7 @@ src/a2a_fleet/
     store.py          SQLite：任務、對話、雜湊鏈稽核、用量彙總
     memory.py         memory_ref 解析與 provider 註冊表
     notify.py         推播：交給 bot 或 webhook
+  pool/             選用：每人用量配額（只有設定了才會掛上去）
   agents/           agent adapter：claude、codex、antigravity、command、action
   bots/             聊天機器人：ChatBot 樣板 + telegram、line、slack、discord
   auth.py           token → Principal（角色、scope）
@@ -722,6 +724,7 @@ flowchart LR
 | `app.js` | 路由與登入。新增頁面＝寫一個 view、加進 `ROUTES` |
 | `lib.js` | 共用：DOM 建構（`h`、`fill`）、API client、格式化、輪詢計時器、二次點擊確認按鈕、Ctrl+Enter 送出 |
 | `views/fleet.js` | 節點卡、雲端佔位卡、配對卡、用量表 |
+| `views/map.js` | 節點地圖：把 `/nodes` 回傳的節點與 `links` 畫成 SVG；只經由 peer 得知的節點畫成虛線；連線會繞過中間的節點 |
 | `views/rooms.js` | 對話列表、建立、聊天畫面（含 direct line） |
 | `views/tasks.js` | 任務列表與詳情（含即時 log；認得 Claude、Codex、Antigravity 的事件流） |
 | `views/approvals.js`、`audit.js`、`compose.js` | 審批、稽核、新增任務 |
@@ -748,6 +751,7 @@ flowchart LR
 | 路由 | 畫面 |
 |---|---|
 | `#/fleet` | 節點、雲端狀態、配對、用量 |
+| `#/map` | 節點地圖：所有節點與連線 |
 | `#/rooms`、`#/rooms/new`、`#/rooms/<id>` | 對話列表、建立、聊天 |
 | `#/tasks`、`#/tasks/<id>/<node>` | 任務列表、詳情 |
 | `#/approvals`、`#/audit` | 審批、稽核 |

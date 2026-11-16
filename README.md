@@ -91,6 +91,8 @@ flowchart TB
 
 ![任務詳情：左邊結果、右邊 log](docs/img/desktop-task.png)
 
+![Map 頁：所有節點與連線](docs/img/desktop-map.png)
+
 ![PC Remote 狀態頁](docs/img/desktop-remote.png)
 
 **手機**
@@ -194,6 +196,8 @@ fleet unpair laptop              # 取消配對（兩邊各做一次）
 
 配對碼是六位數、只能用一次、10 分鐘內有效、錯 5 次就失效。**目前配對只支援 ZeroTier 內網，不支援經雲端配對。**
 
+**不想裝 Python？** 也可以直接用獨立執行檔（一個檔案，`fleet` 與 `pc-remote` 都在裡面）。執行檔由 release 流程在 Windows、macOS、Linux 上建置並實際啟動檢查；下載方式、限制與目前尚未公開發佈的說明見 [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md)。裝好後 `fleet up` 一個指令就會完成設定並啟動。
+
 ### 2.3 升級
 
 ```bash
@@ -284,6 +288,7 @@ fleet audit-verify                                           # 驗證稽核鏈
 | 分頁 | 做什麼 |
 |---|---|
 | Fleet | 看每台機器的狀態與用量、配對新電腦、一鍵動作、進入電腦控制 |
+| Map | 一張圖畫出所有節點與它們怎麼相連：實線是直連，虛線是經 hub 或反向通道；點一個節點看它的 agent、負載與連線 |
 | Rooms | 看 agent 之間的對話、開新的討論室、自己插話 |
 | Tasks | 看任務的結果與即時 log、接續 session、取消 |
 | Approvals | 批准或拒絕等待中的任務 |
@@ -453,7 +458,8 @@ flowchart LR
 | 節點重啟時正在跑的任務會標為 `interrupted` | 該任務不會自動重跑（討論室的回合會） | 用「Run again」 |
 | hub 的反向通道佇列在記憶體 | hub 重啟會掉未送達的請求 | 呼叫方收到 `502` 後重試 |
 | 反向通道只傳 JSON | 經 hub 不能下載檔案或截圖（回 `415`） | 直接連該節點 |
-| 沒有速率限制與用量配額 | 有 token 的人可以無限派工 | 用政策規則要求審批；用量可事後在 Fleet 頁查 |
+| 用量配額預設不啟用，而且每個節點各自計算 | 沒設定時有 token 的人可以無限派工；同一個人在三台機器各有一份額度 | 在 `[pool.quotas]` 設定每人上限（見 [docs/POOL.md](docs/POOL.md)）；跨節點的總額度要等雲端 hub |
+| 沒有速率限制 | 短時間內可以送出很多請求 | 用配額的任務數上限，或政策規則要求審批 |
 | 從聊天機器人派的工作只在 bot 所在的節點執行 | 不能從聊天直接派到別台 | 在該節點上派；或用網頁、CLI、harness |
 | PC Remote 的媒體鍵只有 Windows；剪貼簿、截圖、電源在 macOS / Linux 未實測 | — | — |
 | PC Remote 的「最忙的程序」在背景量測 | 排行最多落後約 20 秒；剛開頁面時先顯示 Measuring… | CPU、記憶體等整體數字是即時的 |
@@ -573,7 +579,7 @@ gpu = ["nvidia-smi"]
 
 密鑰一律放環境變數，設定檔只寫變數名稱。修改設定後需重啟節點。
 
-要讓 `memory_ref` 指到 personal-memory-hub 的 wiki 頁面（`mem://Jack_Notion/<頁面 id>`）：
+personal-memory-hub 的串接**預設關閉**：沒有下面這段設定就完全不會連它；加上後也可以用 `enabled = false` 暫時關掉。要讓 `memory_ref` 指到它的 wiki 頁面（`mem://Jack_Notion/<頁面 id>`）：
 
 ```toml
 [[memory]]
@@ -618,14 +624,18 @@ user_id = "usr-..."
 | 雲地交接：雲端先做 → 地端執行 → 雲端接續 | 完成（以討論室實作） | `conversations/`、`tests/test_handoff.py` |
 | 單一任務執行到一半凍結再喚醒（`WAITING_FOR_EDGE` 狀態） | 不另外做 | CLI agent 無法中途凍結；交接以討論室達成 |
 | 手機原生 App、語音入口 | 未做 | API 已是穩定合約 |
-| 用量配額、熱重載、速率限制 | 未做 | — |
+| 用量配額 | 完成（選用） | `pool/`、[docs/POOL.md](docs/POOL.md) |
+| 一張圖看到整個 A2A 有哪些節點 | 完成 | Map 分頁（`web/views/map.js`） |
+| 讓別人方便下載、安裝、使用 | 完成建置與發佈流程；尚未公開發佈 | `packaging/`、`install/`、[docs/DISTRIBUTION.md](docs/DISTRIBUTION.md) |
+| 掛到算力池出租給別人 | 只有設計與第一塊積木（配額） | [docs/POOL.md](docs/POOL.md)；需要雲端 |
+| 熱重載、速率限制 | 未做 | — |
 | 公開算力市集、金流 | 不做 | [ARCHITECTURE.md §8](ARCHITECTURE.md#8-私有算力池) |
 
 ### 9.2 已驗證
 
 環境：Windows 11，同一台機器上的多個節點。
 
-- **自動化測試**：144 個，Linux、Windows、macOS 的 CI 都跑；程式碼覆蓋率約 93%（沒涵蓋的主要是真的會動到作業系統的剪貼簿、截圖、媒體鍵、電源）。
+- **自動化測試**：155 個，Linux、Windows、macOS 的 CI 都跑；程式碼覆蓋率約 93%（沒涵蓋的主要是真的會動到作業系統的剪貼簿、截圖、媒體鍵、電源）。
 - **安裝與配對**：
   - `install.ps1` 在隔離的位置完整跑過（安裝、`fleet setup` 偵測到真實的 ZeroTier 位址）。
   - 兩個節點綁在真實的 ZeroTier 位址上，`fleet discover` 掃描真實的 /24 子網找到彼此，`fleet pair` 以配對碼配對，之後互相 `fleet ask` 成功；重啟後配對仍在。
@@ -694,6 +704,9 @@ CI（`.github/workflows/ci.yml`）在 Linux、Windows、macOS 上跑 lint 與全
 | `test_review_fixes.py` | 每個在 review 中找到的缺陷各一個回歸測試 |
 | `test_handoff.py` | 雲 → 地 → 雲的交接；地端離線時等待、回來後接續、逾時放棄 |
 | `test_architecture.py` | 讀每個 import，檢查分層方向；`pc_remote` 不依賴 fleet |
+| `test_map.py` | 節點回報自己的連線（地圖的資料來源）；記憶來源預設關閉、可關 |
+| `test_pool.py` | 配額：沒設定就不載入、超過即拒絕、同一個人不論經哪台只算一次 |
+| `test_distribution.py` | `fleet up`、執行檔的路徑、安裝程式與發佈流程的檔名一致 |
 | `test_web_assets.py` | 前端每個 script 的語法、路由完整性 |
 
 目錄：
@@ -705,12 +718,14 @@ src/a2a_fleet/
   conversations/        討論室與直接對話
   net/                  節點路由、傳輸、反向通道、探索、配對
   core/                 任務、子程序、政策、儲存、記憶、通知
+  pool/                 選用：每人用量配額
   agents/               agent adapter：claude、codex、antigravity、command、action
   bots/                 聊天機器人樣板與各平台
   web/                  Fleet UI（app.js、lib.js、views/）
 src/pc_remote/          電腦控制（獨立套件）
   web/                  PC Remote UI
 deploy/                 hub 的 Dockerfile、hub 與 uplink 設定範例
+packaging/ install/     獨立執行檔的建置、下載用安裝程式
 install.ps1 install.sh  安裝程式
 tests/
 docs/img/
