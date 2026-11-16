@@ -1,0 +1,54 @@
+# 讓別人也能用：發佈與安裝
+
+這份文件說明 a2a-fleet 怎麼交到別人手上。目標是「下載一個檔案、跑一個指令」，不需要先裝 Python。
+
+## 三種使用者
+
+| 誰 | 想做什麼 | 需要的東西 | 現況 |
+|---|---|---|---|
+| 個人 | 自己的幾台電腦與手機之間互相派工、對話、控制 | 每台下載執行檔 → `fleet up` → 配對碼 | 可用（執行檔已在本機建置並驗證；公開下載要等 repo 與 release 公開） |
+| 小團隊、朋友 | 把彼此的機器配成一個私有池 | 同上，加上共用的 ZeroTier 網路；用量在 Fleet 頁可查 | 可用；配額在另一個 PR |
+| 想出租算力的人 | 把機器掛到公共的池子給別人用 | 雲端 hub、帳號、沙盒、計費 | 只有設計（見 [POOL.md](POOL.md)）；需要先把 AWS 那段架起來 |
+
+每一層都不依賴下一層：個人使用完全不需要雲端，也不需要帳號。
+
+## 安裝方式
+
+| 方式 | 指令 | 需要 | 適合 |
+|---|---|---|---|
+| 獨立執行檔 | Windows：`irm https://github.com/ChengTsungPao/a2a-fleet/releases/latest/download/get.ps1 \| iex`<br>macOS / Linux：`curl -fsSL https://github.com/ChengTsungPao/a2a-fleet/releases/latest/download/get.sh \| sh` | 什麼都不用 | 一般使用者 |
+| 從原始碼 | `gh repo clone ChengTsungPao/a2a-fleet && cd a2a-fleet && ./install.ps1`（或 `./install.sh`） | git；安裝程式會裝 uv | 開發者、想改程式的人 |
+| 容器 | `docker build -f deploy/Dockerfile -t a2a-fleet .` | Docker | 雲端 hub |
+
+裝好之後都是同一個指令：
+
+```bash
+fleet up            # 第一次會自動設定（選 ZeroTier 位址、產生 token），然後啟動
+fleet pair          # 在另一台電腦上跑 fleet pair <配對碼>
+fleet connect claude
+```
+
+## 獨立執行檔是怎麼做的
+
+- `packaging/build.py` 用 PyInstaller 把 `fleet` 與 `pc-remote` 打成**一個檔案**（Windows 約 32 MB），網頁檔案包在裡面。
+- 同一個檔案兩種用法：`fleet ...`，以及 `fleet pc-remote serve ...`（把檔名改成 `pc-remote` 也可以）。
+- `.github/workflows/release.yml`：推一個 `v*` 的 tag，就在 Windows、macOS、Linux 上各建置一次，**每個都會實際啟動並檢查**（設定、啟動、健康檢查、兩個網頁、`fleet nodes`），通過後連同 `SHA256SUMS`、wheel 與下載用的安裝程式一起附到 GitHub Release。也可以手動觸發，只建置與檢查、不發佈。
+- 執行檔裡的 `fleet connect` 與 `fleet autostart` 會指向執行檔自己的路徑，所以放在哪裡都能用。
+
+## 目前的限制
+
+| 限制 | 影響 | 之後 |
+|---|---|---|
+| Repo 與 release 目前是私有的 | 上面的下載網址別人還打不開 | 決定公開後即可用；在那之前給對方執行檔或 repo 存取權 |
+| 執行檔沒有程式碼簽章 | Windows SmartScreen、macOS Gatekeeper 會警告 | 申請簽章憑證；macOS 需要 notarization |
+| 沒有自動更新 | 要重新下載 | 加 `fleet upgrade` |
+| 沒有圖形化安裝程式與系統匣圖示 | 需要開 terminal 打一個指令 | 包一層桌面殼（Tauri 之類），API 不用改 |
+| 沒有上架 PyPI | 不能 `pip install a2a-fleet` | release 已會產生 wheel；需要帳號與套件名稱 |
+| macOS 只有 Apple Silicon、Linux 只有 x86_64 | 其他架構要從原始碼安裝 | 在工作流程的 matrix 加一行 |
+| 單檔執行檔每次啟動要先解壓 | 啟動多一兩秒 | 可改成資料夾形式 |
+
+## 驗證範圍
+
+- Windows 執行檔在本機建置，放到沒有 Python 環境的目錄執行：`setup`、`serve`、健康檢查、Fleet 與 PC Remote 兩個網頁、14 個 MCP 工具、`fleet nodes`、`fleet pc-remote` 都正常。
+- 三個平台的建置與啟動檢查由 release 工作流程執行（見該 PR 的工作流程執行紀錄）。
+- **沒有驗證**：下載用的 `get.ps1` / `get.sh`（release 還不存在，下載不到）、程式碼簽章、在別人的電腦上安裝。
