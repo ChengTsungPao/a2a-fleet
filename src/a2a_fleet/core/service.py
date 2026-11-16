@@ -110,8 +110,9 @@ class FleetService:
         self._stop.set()
         for bot in self.bots.values():
             bot.stop()
-        for ev in list(self._cancel.values()):
-            ev.set()
+        with self._lock:  # with _claim's check of _stop, no task can start after this
+            for ev in list(self._cancel.values()):
+                ev.set()
         for _ in self._threads:
             self._queue.put(None)
         for t in self._threads:
@@ -235,7 +236,10 @@ class FleetService:
             with open(path, "rb") as f:
                 f.seek(offset)
                 data = f.read(limit)
-        skipped, data = whole_characters(data, at_start_of_file=offset == 0, at_end_of_file=offset + len(data) >= size)
+        # While the task runs, the file's current end may split a character the agent
+        # is still writing; only a finished task's file really ends there.
+        at_end = task.status in TERMINAL and offset + len(data) >= size
+        skipped, data = whole_characters(data, at_start_of_file=offset == 0, at_end_of_file=at_end)
         nxt = offset + skipped + len(data)
         return LogChunk(task_id=task_id, stream=stream, offset=offset, next_offset=nxt,
                         eof=task.status in TERMINAL and nxt >= size,
@@ -298,7 +302,7 @@ class FleetService:
         try:
             prompt = self.memory.build_prompt(task.packet.instruction, task.packet.memory_ref)
             inv = adapter.build(task, prompt)
-            env = {**UTF8_ENV, **os.environ, **inv.env, "FLEET_TASK_ID": task.id, "FLEET_NODE": task.node}
+            env = {**UTF8_ENV, **self._agent_environ(), **inv.env, "FLEET_TASK_ID": task.id, "FLEET_NODE": task.node}
             why, task.exit_code = run_process(inv.argv, inv.stdin, task.workdir, env, out, err, timeout, cancel)
             stopped = STOP_REASONS[why] if why else None
             if stopped is TaskStatus.CANCELLED and self._stop.is_set():
@@ -323,9 +327,36 @@ class FleetService:
         with self._lock:
             self._finish(task, outcome)
 
+    def _secret_env_names(self) -> set[str]:
+        """Environment variables that hold this node's own credentials."""
+        cfg = self.cfg
+        names = {"FLEET_TOKEN"}
+        names.update(p.token_env for p in cfg.peers)
+        names.update(u.token_env for u in cfg.uplinks)
+        names.update(m.token_env for m in cfg.memory)
+        for n in cfg.notifiers.values():
+            names.update((n.secret_env, n.bot_token_env))
+        return {x for x in names if x}
+
+    def _agent_environ(self) -> dict[str, str]:
+        """The node's environment minus its credentials.
+
+        Agents need PATH, HOME, APPDATA and the like, so everything else is passed
+        on. This only keeps the node's tokens out of the agent's environment: the
+        agent still runs as the same OS user and can read whatever that user can.
+        """
+        fold = str.upper if os.name == "nt" else str  # Windows variable names ignore case
+        secret = {fold(x) for x in self._secret_env_names()}
+        return {k: v for k, v in os.environ.items() if fold(k) not in secret}
+
     def _claim(self, task_id: str) -> tuple[Task, threading.Event] | None:
-        """Move a queued task to running and register its cancel signal."""
+        """Move a queued task to running and register its cancel signal.
+
+        Once the node is stopping nothing new starts: queued tasks stay queued
+        and run after the next start."""
         with self._lock:
+            if self._stop.is_set():
+                return None
             task = self.store.get_task(task_id)
             if task is None or task.status is not TaskStatus.QUEUED:
                 return None

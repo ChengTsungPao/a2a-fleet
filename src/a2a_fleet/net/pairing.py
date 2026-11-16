@@ -10,8 +10,10 @@
 
 Both sides start using the new peer at once and remember it in managed.toml.
 
-Safety: the code is six digits, valid for ten minutes, usable once, and the
-window closes after five wrong guesses. The exchange is plain HTTP, so pair
+Safety: the code is six digits, valid for ten minutes and usable once. An
+address that guesses wrong five times is locked out of the window; twenty wrong
+guesses in all close it. A joining machine cannot take a name that is already
+a token or a peer here (re-pairing the same peer is fine). The exchange is plain HTTP, so pair
 over an encrypted overlay (ZeroTier), not over the open internet. Pairing
 through a cloud hub is not supported yet.
 """
@@ -34,7 +36,9 @@ from ..core.service import Conflict
 from .fleet import Fleet
 
 CODE_TTL_S = 600
-MAX_ATTEMPTS = 5
+MAX_ATTEMPTS = 5  # wrong codes from one address before that address is locked out
+MAX_TOTAL_ATTEMPTS = 20  # wrong codes from anywhere before the window closes
+DETAIL_LIMIT = 200
 _NAME = re.compile(r"^[\w.-]{1,64}$")
 
 
@@ -55,7 +59,8 @@ class _Window(BaseModel):
     code: str
     role: Role
     expires_at: float
-    attempts: int = 0
+    attempts: dict[str, int] = {}  # wrong codes per source address
+    total: int = 0
 
 
 class PairingManager:
@@ -95,13 +100,20 @@ class PairingManager:
         w = self._open_window()
         if w is None:
             raise PairingError("pairing is not open on this machine; run `fleet pair` here first")
+        if w.attempts.get(client_host, 0) >= MAX_ATTEMPTS:
+            raise PairingError("too many wrong pairing codes from this address; open a new code with `fleet pair`")
         if not hmac.compare_digest(re.sub(r"\D", "", body.code), w.code):
-            w.attempts += 1
-            if w.attempts >= MAX_ATTEMPTS:
+            w.attempts[client_host] = w.attempts.get(client_host, 0) + 1
+            w.total += 1
+            if w.total >= MAX_TOTAL_ATTEMPTS:
                 self._window = None
                 self.store.audit("system", "pair.locked", None, reason="too many wrong codes", host=client_host)
+            elif w.attempts[client_host] == MAX_ATTEMPTS:
+                self.store.audit("system", "pair.locked", None, reason="too many wrong codes from this address",
+                                 host=client_host)
             raise PairingError("wrong pairing code")
         self._check_name(body.node)
+        self._check_free(body.node)
         self._window = None  # single use
         token = self._adopt(PeerConfig(name=body.node, url=f"http://{client_host}:{body.port}", token=body.token),
                             role=w.role)
@@ -123,17 +135,18 @@ class PairingManager:
             if not hello.get("fleet") or not their_name:
                 raise PairingError(f"{url} is not a fleet node")
             self._check_name(their_name)
+            self._check_free(their_name)
+            previous = next((t for t in self._state.tokens if t.name == their_name), None)  # re-pairing
             token_for_them = self._issue(their_name, role, forwarder=True)
             try:
                 r = await http.post(url + "/pair/claim", json={
                     "code": code, "node": self.cfg.node_name, "port": self.cfg.port, "token": token_for_them})
             except httpx.HTTPError as e:
-                self._revoke(their_name)
+                self._restore(their_name, previous)
                 raise PairingError(f"{their_name} stopped answering during pairing") from e
         if r.status_code != 200:
-            self._revoke(their_name)
-            detail = r.json().get("detail", r.text) if r.headers.get("content-type", "").startswith("application/json") else r.text
-            raise PairingError(f"{their_name} refused: {detail}")
+            self._restore(their_name, previous)
+            raise PairingError(f"{their_name} refused: {_detail(r)}")
         self._set_peer(PeerConfig(name=their_name, url=url, token=r.json()["token"]))
         self._persist()
         self.last_paired = their_name
@@ -167,6 +180,25 @@ class PairingManager:
         if name == self.cfg.node_name:
             raise PairingError(f"both machines are called '{name}'; give one a different node_name")
 
+    def _check_free(self, name: str) -> None:
+        """A joining machine picks its own name: it must not take over a token or
+        peer that already exists here, or it would replace (revoke) that token.
+        Re-pairing a machine this node paired before is allowed."""
+        managed = [t for t in self._state.tokens if t.name == name]
+        paired_before = any(p.name == name for p in self._state.peers) and all(t.forwarder for t in managed)
+        if paired_before and (managed or name not in self.auth.names()):
+            return  # the only token of that name (if any) is the one pairing gave it
+        if name in self.auth.names() or any(p.name == name for p in self.fleet.cfg.peers):
+            raise PairingError(f"the name '{name}' is already used by a token or peer on this machine; "
+                               "give the other machine a different node_name")
+
+    def _restore(self, name: str, previous: TokenConfig | None) -> None:
+        """Undo a token issued for a pairing that failed, keeping an earlier working pairing."""
+        self._revoke(name)
+        if previous is not None:
+            self._state.tokens.append(previous)
+            self.auth.add(previous)
+
     def _issue(self, name: str, role: Role, forwarder: bool) -> str:
         token = new_token()
         entry = TokenConfig(name=name, role=role, token_sha256=hash_token(token), forwarder=forwarder)
@@ -192,3 +224,13 @@ class PairingManager:
     def _persist(self) -> None:
         if self._state_file:
             state.save(self._state_file, self._state)
+
+
+def _detail(r: httpx.Response) -> str:
+    """Why the other machine refused: its JSON `detail` only, never the raw body."""
+    try:
+        body = r.json()
+    except ValueError:
+        body = None
+    detail = body.get("detail") if isinstance(body, dict) else None
+    return str(detail)[:DETAIL_LIMIT] if detail else f"HTTP {r.status_code}"

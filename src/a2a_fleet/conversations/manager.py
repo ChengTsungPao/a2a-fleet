@@ -6,7 +6,7 @@ import logging
 import time
 from typing import Any
 
-from ..auth import Principal
+from ..auth import Principal, originator
 from ..core.service import Conflict, NotFound
 from ..models import TERMINAL, DelegationPacket, TaskStatus
 from ..net.fleet import Fleet
@@ -71,12 +71,17 @@ class ConversationManager:
         if speaker not in OUTSIDE_SPEAKERS:
             raise ValueError(f"speaker must be one of {OUTSIDE_SPEAKERS}")
         conv = self.get(conv_id)
+        self._require_owner(conv, caller)
         conv.messages.append(Message(seq=len(conv.messages) + 1, ts=time.time(),
                                      author=f"{speaker}:{caller.name}", text=text))
         if more_turns > 0:
-            conv.max_turns = conv.turn + more_turns  # counted from where the conversation stands now
+            # counted from where the conversation stands now, never shrinking a larger limit
+            conv.max_turns = max(conv.max_turns, conv.turn + more_turns)
             if conv.status != ACTIVE:
-                conv.attempt += conv.status == "failed"
+                # A stopped or failed conversation may have a turn task that ended unfinished
+                # (cancelled, failed); a new attempt number gives the retried turn a new
+                # idempotency key instead of finding that task again.
+                conv.attempt += conv.status != "completed"
                 conv.status, conv.reason, conv.finished_at = ACTIVE, None, None
         self._save(conv)
         self.store.audit(caller.name, "conversation.message", None, conversation=conv.id, more_turns=more_turns)
@@ -93,6 +98,7 @@ class ConversationManager:
         caller.require("run")
         if thread_id:
             conv = self.get(thread_id)
+            self._require_owner(conv, caller)
             if conv.kind != DIRECT:
                 raise ValueError(f"'{thread_id}' is a room, not a direct line; use post_message")
             if conv.status == ACTIVE:
@@ -132,6 +138,12 @@ class ConversationManager:
         else:
             out.update(status="failed", detail=conv.reason)
         return out
+
+    @staticmethod
+    def _require_owner(conv: Conversation, caller: Principal) -> None:
+        """Turns run as the requester, so only the requester (or an admin) may add to them."""
+        if originator(conv.requester) != originator(caller.name) and "admin" not in caller.scopes:
+            raise PermissionError("only the requester or an admin can post to this conversation")
 
     def stop(self, conv_id: str, caller: Principal) -> Conversation:
         caller.require("run")
@@ -197,12 +209,20 @@ class ConversationManager:
             idempotency_key=f"{conv.id}:{conv.turn}:{conv.attempt}",
             labels={**conv.labels, "conversation": conv.id, "participant": p.name})
 
+        if p.node == "auto":
+            # Choose the machine once and remember it before submitting: a restart must
+            # resubmit this turn (same idempotency key) to the same node, not run it twice
+            # elsewhere, and later turns stay there so the agent session can be resumed.
+            p.node = await self.fleet.place(packet, caller)
+            packet = packet.model_copy(update={"target_node": p.node})
+            fresh = self.get(conv.id)
+            next(x for x in fresh.participants if x.name == p.name).node = p.node
+            self._save(fresh)
+
         task = await self._submit_when_reachable(conv, p, packet, caller)
         if task is None:
             return
         node = task["node"]
-        if p.node == "auto":
-            p.node = node  # stay on the chosen machine so the agent session can be resumed
         self._set_current(conv.id, {"participant": p.name, "node": node, "task_id": task["id"], "state": task["status"]})
 
         task = await self._follow(conv.id, task, node, caller)
@@ -219,6 +239,8 @@ class ConversationManager:
         in between.
         """
         conv = self.get(conv_id)
+        if conv.status != ACTIVE:
+            return  # ended meanwhile; nothing is in flight any more
         conv.current = current
         self._save(conv)
 
@@ -232,7 +254,9 @@ class ConversationManager:
                 return await self.fleet.submit(packet, caller)
             except PeerError as e:
                 if e.status != 502 or time.time() > deadline:
-                    self._end(conv, "failed", f"{p.name}: {e.detail}")
+                    fresh = self.get(conv.id)  # `conv` is stale: messages may have been posted meanwhile
+                    if fresh.status == ACTIVE:
+                        self._end(fresh, "failed", f"{p.name}: {e.detail}")
                     return None
                 self._set_current(conv.id, {"participant": p.name, "node": p.node, "state": "waiting_for_node",
                                             "detail": e.detail})
@@ -246,21 +270,31 @@ class ConversationManager:
         Returns None (after cancelling the task) when a human stopped the conversation."""
         while TaskStatus(task["status"]) not in TERMINAL:
             await asyncio.sleep(self.poll_interval)
-            conv = self.get(conv_id)
-            if conv.status != ACTIVE:
-                try:
-                    await self.fleet.cancel(task["id"], node, caller)  # do not leave the agent running
-                except Exception:
-                    pass
-                return None
+            if self.get(conv_id).status != ACTIVE:
+                return await self._abandon(task, node, caller)
             try:
                 task = await self.fleet.get(task["id"], node, caller)
-            except PeerError:
-                continue  # transient; the task keeps running on its node
+            except PeerError as e:
+                if e.status >= 500:
+                    continue  # unreachable for now; the task keeps running on its node
+                conv = self.get(conv_id)  # 401/403/404: asking again will not help
+                if conv.status == ACTIVE:
+                    self._end(conv, "failed", f"lost track of task {task['id']} on {node}: {e.detail}"[:500])
+                return None
+            # Reload after the await: a stop or a new message may have arrived meanwhile.
+            conv = self.get(conv_id)
+            if conv.status != ACTIVE:
+                return await self._abandon(task, node, caller)
             if conv.current and conv.current.get("state") != task["status"]:
-                conv.current["state"] = task["status"]
-                self._save(conv)
+                self._set_current(conv_id, {**conv.current, "state": task["status"]})
         return task
+
+    async def _abandon(self, task: dict[str, Any], node: str, caller: Principal) -> None:
+        """The conversation ended mid-turn: do not leave the agent running."""
+        try:
+            await self.fleet.cancel(task["id"], node, caller)
+        except Exception:
+            pass
 
     def _record(self, conv: Conversation, p: Participant, task: dict[str, Any], node: str, delivered: int) -> None:
         """Turn a finished task into the participant's message, or end the conversation."""
