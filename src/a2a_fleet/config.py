@@ -69,6 +69,7 @@ class MemoryProviderConfig(BaseModel):
     """Resolves mem://<namespace>/<key>. `namespace = "*"` is the fallback."""
 
     namespace: str = "*"
+    enabled: bool = True  # set false to keep the block but stop using it
     kind: str = "file"  # "file" | "http" | "memory-hub" | a plugin kind
     root: str | None = None  # kind = "file"
     url: str | None = None  # kind = "http", may contain {namespace} and {key}
@@ -256,10 +257,20 @@ name = "destructive-needs-approval"
 effect = "require_approval"
 instruction_regex = "(?i)\\\\b(deploy|production|prod|drop table|force[- ]push|rm -rf|delete)\\\\b"
 
+# Memory references (mem://namespace/key) are off until you add a [[memory]] block.
 # [[memory]]
 # namespace = "*"
 # kind = "file"
 # root = "C:/memory"
+
+# personal-memory-hub wiki pages (mem://<wiki>/<page>). Off by default.
+# [[memory]]
+# namespace = "*"
+# kind = "memory-hub"
+# enabled = true
+# [memory.options]
+# team_id = "team-..."
+# user_id = "usr-..."
 
 # [notifiers.phone]
 # kind = "telegram"
