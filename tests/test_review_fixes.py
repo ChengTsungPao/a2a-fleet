@@ -158,7 +158,7 @@ def test_a_message_posted_while_a_turn_is_being_submitted_is_kept(tmp_path):
             conv = manager.start(ConversationSpec(topic="t", max_turns=2, participants=[
                 {"name": "a", "agent": "talker"}, {"name": "b", "agent": "talker"}]), who)
             await asyncio.sleep(0.1)  # the first turn is now inside slow_submit
-            manager.post(conv.id, "please also check the tests", who, more_turns=1)
+            manager.post(conv.id, "please also check the tests", who, more_turns=3)
             for _ in range(400):
                 done = manager.get(conv.id)
                 if done.status != "running":
@@ -171,7 +171,7 @@ def test_a_message_posted_while_a_turn_is_being_submitted_is_kept(tmp_path):
 
     done = asyncio.run(scenario())
     assert "human:desktop" in [m.author for m in done.messages]
-    assert done.turn == done.max_turns == 1  # "one more turn from here" (it stood at 0) was kept too
+    assert done.turn == done.max_turns == 3  # "three more turns from here" (it stood at 0) was kept too
 
 
 # ---- pc_remote ----
