@@ -28,20 +28,23 @@ from .transports import PeerError, PeerTransport, register_transport
 
 log = logging.getLogger("a2a_fleet.net.link")
 
-ONLINE_WINDOW_S = 45  # a node is "linked" if it polled this recently
+ONLINE_WINDOW_S = 45  # a node is "linked" while it polls, or if it polled this recently
 REQUEST_TIMEOUT_S = 60
+MAX_POLL_WAIT_S = 55
 
 
 @register_transport("mailbox")
 class MailboxTransport(PeerTransport):
     def __init__(self, peer: PeerConfig):
         super().__init__(peer)
-        self._queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        # (deadline, envelope): a request whose caller has given up is never handed out
+        self._queue: asyncio.Queue[tuple[float, dict[str, Any]]] = asyncio.Queue()
         self._pending: dict[str, asyncio.Future] = {}
         self._last_poll = 0.0
+        self._polling = 0  # polls waiting right now; a long poll can outlast ONLINE_WINDOW_S
 
     def online(self) -> bool:
-        return time.time() - self._last_poll < ONLINE_WINDOW_S
+        return self._polling > 0 or time.time() - self._last_poll < ONLINE_WINDOW_S
 
     async def request(self, caller, method, path, params=None, json=None):
         name = self.peer.name
@@ -49,9 +52,10 @@ class MailboxTransport(PeerTransport):
             raise PeerError(502, f"peer '{name}' is not linked (it has not polled recently)")
         req_id = uuid.uuid4().hex
         fut = self._pending[req_id] = asyncio.get_running_loop().create_future()
-        await self._queue.put({"id": req_id, "caller": caller, "method": method, "path": path,
-                               "params": {k: v for k, v in (params or {}).items() if v is not None},
-                               "json": json})
+        await self._queue.put((time.monotonic() + REQUEST_TIMEOUT_S,
+                               {"id": req_id, "caller": caller, "method": method, "path": path,
+                                "params": {k: v for k, v in (params or {}).items() if v is not None},
+                                "json": json}))
         try:
             status, body = await asyncio.wait_for(fut, REQUEST_TIMEOUT_S)
         except asyncio.TimeoutError:
@@ -65,16 +69,32 @@ class MailboxTransport(PeerTransport):
 
     # ---- called by the hub's /link endpoints ----
     async def poll(self, wait_s: float) -> list[dict[str, Any]]:
+        self._polling += 1
         self._last_poll = time.time()
-        batch: list[dict[str, Any]] = []
         try:
-            batch.append(await asyncio.wait_for(self._queue.get(), min(max(wait_s, 0), 55)))
-            while not self._queue.empty():
-                batch.append(self._queue.get_nowait())
-        except asyncio.TimeoutError:
-            pass
-        self._last_poll = time.time()
-        return batch
+            end = time.monotonic() + min(max(wait_s, 0), MAX_POLL_WAIT_S)
+            batch: list[dict[str, Any]] = []
+            while True:
+                while not self._queue.empty():
+                    self._take(self._queue.get_nowait(), batch)
+                remaining = end - time.monotonic()
+                if batch or remaining <= 0:
+                    return batch
+                try:
+                    self._take(await asyncio.wait_for(self._queue.get(), remaining), batch)
+                except asyncio.TimeoutError:
+                    return batch
+        finally:
+            self._polling -= 1
+            self._last_poll = time.time()
+
+    def _take(self, item: tuple[float, dict[str, Any]], batch: list[dict[str, Any]]) -> None:
+        """Hand out a request only while its caller still waits for the answer; one that
+        timed out must not run later, when the edge reconnects."""
+        deadline, env = item
+        fut = self._pending.get(env["id"])
+        if fut is not None and not fut.done() and time.monotonic() < deadline:
+            batch.append(env)
 
     def respond(self, req_id: str, status: int, body: Any) -> bool:
         fut = self._pending.get(req_id)
