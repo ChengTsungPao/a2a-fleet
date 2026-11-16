@@ -6,11 +6,12 @@ One file serves as both programs, so a single download gives both:
 If the executable itself is named pc-remote(.exe), it behaves as pc-remote.
 """
 import sys
-from pathlib import Path
+from pathlib import PureWindowsPath
 
 
 def main() -> None:
-    name = Path(sys.argv[0]).stem.lower()
+    # PureWindowsPath splits on both "/" and "\", so the name is found on every OS.
+    name = PureWindowsPath(sys.argv[0]).stem.lower()
     if name.startswith("pc-remote") or (len(sys.argv) > 1 and sys.argv[1] == "pc-remote"):
         from pc_remote.standalone import main as remote_main
 
