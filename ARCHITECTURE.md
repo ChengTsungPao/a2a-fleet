@@ -131,15 +131,15 @@ flowchart LR
 ```mermaid
 flowchart TB
   subgraph Surfaces["入口"]
-    MCP["mcp_server.py"]
-    STDIO["mcp_stdio.py"]
-    REST["api/"]
+    MCP["entry/mcp_server.py"]
+    STDIO["entry/mcp_stdio.py"]
+    REST["entry/api/"]
     WEB["web/ · pc_remote/web/"]
-    CLI["cli.py · cli_setup.py"]
+    CLI["cli/main.py · cli/setup.py"]
   end
   AUTH["auth.py<br/>token → Principal（角色、scope）"]
   subgraph Core["核心"]
-    CONV["conversations.py<br/>rooms、direct line"]
+    CONV["conversations/<br/>rooms、direct line"]
     PAIR["pairing.py · discovery.py · state.py<br/>配對、探索、持久化"]
     FLEET["fleet.py<br/>節點路由、自動派工"]
     SVC["service.py<br/>提交、審批、佇列、執行"]
@@ -435,6 +435,7 @@ stateDiagram-v2
 | `POST /conversations/{id}/messages` | run | 插話，`more_turns` 追加回合 |
 | `POST /conversations/{id}/stop` | run | 停止並取消進行中的回合 |
 | `GET /usage` | read | 每個呼叫者與 agent 的任務數、時間、花費 |
+| `GET /pool/quota` | read | 呼叫者在目前時間窗的用量與上限（沒設定 `[pool.quotas]` 時回 `{"enabled": false}`） |
 | `GET /audit`、`/audit/verify` | read | 稽核事件、驗證雜湊鏈 |
 | `POST /pair/open`、`GET /pair/status` | admin | 顯示一次性配對碼；查詢是否已有人配對 |
 | `POST /pair/join` | admin | 用對方顯示的配對碼加入 |
@@ -464,7 +465,7 @@ stateDiagram-v2
 | 直接對話 | `ask_agent`、`get_reply` |
 | 多方對話 | `start_conversation`、`get_conversation`、`post_message`、`stop_conversation`、`list_conversations` |
 
-回傳一律是精簡格式。會等待的工具最多等 50 秒，沒完成就再呼叫一次。**沒有審批工具**：審批是人的動作，只能從 UI、CLI 或 REST 進行。
+回傳一律是精簡格式。會等待的工具最多等 50 秒，沒完成就再呼叫一次。**沒有審批工具**：審批是人的動作，只能從 UI、CLI、REST 或聊天機器人的按鈕進行。
 
 ### 4.7 資料儲存
 
@@ -642,11 +643,16 @@ class MyBot(ChatBot):
 ```bash
 # 在 AWS 的機器上
 docker build -f deploy/Dockerfile -t a2a-fleet .
-docker run --rm -v fleet-data:/data a2a-fleet fleet init --node-name hub --workdir /tmp
-#   把 deploy/hub.example.toml 的內容合併進 /data/fleet.toml，並為每台地端機器建立同名 token：
+#   deploy/hub.example.toml 是完整的設定檔（不要先跑 fleet init，否則鍵會重複）。
+#   先改好 node_name、public_url 與 [[peers]]，再整份放進 volume（以容器裡的 fleet 使用者寫入）：
+docker run --rm -i -v fleet-data:/data a2a-fleet sh -c 'cat > /data/fleet.toml' < deploy/hub.example.toml
+#   建立管理者 token，並為每台地端機器建立同名 token（token new 會把它附加到 /data/fleet.toml）：
+docker run --rm -v fleet-data:/data a2a-fleet fleet token new --name admin --role admin
 docker run --rm -v fleet-data:/data a2a-fleet fleet token new --name desktop --role operator --forwarder
 docker run -d --name fleet -p 8765:8765 -v fleet-data:/data a2a-fleet
 ```
+
+named volume 裡的檔案沒辦法直接編輯。之後要改設定，用同樣的方式把新檔案寫進去再 `docker restart fleet`，或用 `docker cp fleet:/data/fleet.toml .` 取出、改完 `docker cp` 回去（`docker cp` 寫入的檔案屬於 root，要再 `docker exec -u root fleet chown fleet /data/fleet.toml`）。想直接在主機上編輯，就改用 bind mount：`-v /srv/fleet:/data`，並先 `sudo chown 1000 /srv/fleet`（映像裡 `fleet` 使用者的 uid）。
 
 地端機器把 `deploy/edge-uplink.example.toml` 的內容加進自己的設定檔，並把上面的 token 放進 `HUB_TOKEN`。
 
@@ -660,7 +666,7 @@ docker run -d --name fleet -p 8765:8765 -v fleet-data:/data a2a-fleet
 | 媒合 | `target_node = "auto"`：在線、有該 agent、具備所有 `requires` 標籤者中選負載最低的；平手時選本機 | 已實作 |
 | 計量 | `GET /usage`：每個呼叫者在每個節點、每個 agent 的任務數、執行時間、模型花費 | 已實作 |
 | 斷線處理 | 對話會等待節點回來；一般任務回 `502` 由呼叫方重試 | 部分 |
-| 配額 | 每個呼叫者的用量上限 | 未做 |
+| 配額 | 每個呼叫者的用量上限 | 已實作（選用，`pool/`，見 [docs/POOL.md](docs/POOL.md)） |
 | 定價、結算、陌生人節點 | — | 不做 |
 
 如果之後要讓朋友的機器加入，只要互發 token 並把對方設成 peer；計量資料已經足夠做事後的分攤。
@@ -867,7 +873,7 @@ argv = ["ollama", "run", "qwen2.5-coder"]
 ```python
 # my_fleet_plugins.py，並在 fleet.toml 寫 plugins = ["my_fleet_plugins"]
 from a2a_fleet.agents import AgentAdapter, AgentResult, Invocation, register
-from a2a_fleet.core.conversations import register_strategy
+from a2a_fleet.conversations import register_strategy
 
 @register("my-agent")
 class MyAgentAdapter(AgentAdapter):
@@ -903,5 +909,5 @@ def last_first(conv):
 - hub 的 mailbox 在記憶體裡，hub 重啟會掉未送達的請求；反向通道只傳 JSON，檔案與截圖要直接連該節點。
 - 修改 `fleet.toml` 要重啟節點（配對與 `fleet connect` 不用）。
 - 升級前要先停止節點，否則 Windows 會因檔案被占用而安裝失敗。
-- 沒有速率限制與用量配額。
+- 沒有速率限制。用量配額是選用的（`[pool.quotas]`，見 [docs/POOL.md](docs/POOL.md)）。
 - 一個 Telegram bot 只能被一個節點輪詢；LINE 與 Slack 的按鈕需要節點有公開的 HTTPS 網址（雲端 hub 或通道）。

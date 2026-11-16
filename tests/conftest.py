@@ -156,17 +156,27 @@ class Node:
         self.start()
 
     def start(self):
-        self.app = create_app(load_config(self.config))
+        cfg = load_config(self.config)
+        name = cfg.node_name
+        self.app = create_app(cfg)
         self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="error"))
         self.thread = threading.Thread(target=self.server.run, daemon=True)
         self.thread.start()
-        for _ in range(100):
+        for _ in range(200):
+            if not self.thread.is_alive():  # e.g. the port was taken between free_port() and bind
+                raise AssertionError(f"node {name} stopped while starting (port {self.port})")
             try:
-                if httpx.get(self.url + "/healthz", timeout=1).status_code == 200:
+                r = httpx.get(self.url + "/healthz", timeout=1)
+                if r.status_code == 200 and r.json().get("node") == name:
                     return
+                if r.status_code == 200:  # someone else answers on our port
+                    self.stop()
+                    raise AssertionError(f"port {self.port} is served by another node: {r.text}")
             except httpx.HTTPError:
-                time.sleep(0.05)
-        raise AssertionError("node did not start")
+                pass
+            time.sleep(0.05)
+        self.stop()
+        raise AssertionError(f"node {name} did not start on port {self.port}")
 
     def stop(self):
         self.server.should_exit = True
@@ -178,7 +188,12 @@ class Node:
 
 @pytest.fixture
 def two(tmp_path):
-    a, b = Node(tmp_path / "a", "desk"), Node(tmp_path / "b", "lap")
+    a = Node(tmp_path / "a", "desk")
+    try:
+        b = Node(tmp_path / "b", "lap")
+    except BaseException:
+        a.stop()
+        raise
     yield a, b
     a.stop()
     b.stop()

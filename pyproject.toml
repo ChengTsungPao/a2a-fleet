@@ -19,7 +19,7 @@ fleet = "a2a_fleet.cli.main:main"
 pc-remote = "pc_remote.standalone:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.6"]
+dev = ["pytest>=8", "pytest-timeout>=2.3", "ruff>=0.6"]
 
 [build-system]
 requires = ["hatchling"]
@@ -30,6 +30,7 @@ packages = ["src/a2a_fleet", "src/pc_remote"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+timeout = 120  # a hung test fails instead of stalling CI
 
 [tool.ruff]
 line-length = 130

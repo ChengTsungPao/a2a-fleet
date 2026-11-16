@@ -23,11 +23,24 @@ try {
     throw "Could not replace $exe. Stop the running fleet node first, then run this again."
 }
 
-$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-if (($userPath -split ";") -notcontains $dir) {
-    [Environment]::SetEnvironmentVariable("Path", "$userPath;$dir", "User")
-    Write-Host "Added $dir to your PATH (open a new terminal to use it)."
+# Edit the user PATH in the registry directly: [Environment]::SetEnvironmentVariable would turn
+# a REG_EXPAND_SZ value into REG_SZ and freeze every %VARIABLE% in it.
+$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $true)
+try {
+    $userPath = $key.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $kind = if ($key.GetValueNames() -contains "Path") { $key.GetValueKind("Path") } else { [Microsoft.Win32.RegistryValueKind]::ExpandString }
+    $entries = @($userPath -split ";" | Where-Object { $_ -ne "" })
+    if ($entries -notcontains $dir) {
+        $key.SetValue("Path", ((@($entries) + $dir) -join ";"), $kind)
+        # tell running programs (Explorer, new terminals) that the environment changed
+        [Environment]::SetEnvironmentVariable("A2A_FLEET_PATH_REFRESH", "1", "User")
+        [Environment]::SetEnvironmentVariable("A2A_FLEET_PATH_REFRESH", $null, "User")
+        Write-Host "Added $dir to your PATH (open a new terminal to use it)."
+    }
+} finally {
+    $key.Close()
 }
 & $exe setup @args
+if ($LASTEXITCODE -ne 0) { throw "fleet setup failed (exit $LASTEXITCODE)." }
 Write-Host ""
 Write-Host 'Next: open a new terminal and run "fleet up".'

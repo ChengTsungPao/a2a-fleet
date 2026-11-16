@@ -35,6 +35,15 @@ def cmd_setup(a: argparse.Namespace) -> None:
     if path.exists():
         cfg = load_config(path)
         print(f"Already set up: node '{cfg.node_name}' at http://{cfg.bind_host}:{cfg.port}  ({path})")
+        overlay = discovery.overlay_address() if cfg.bind_host == "127.0.0.1" else None
+        if overlay:  # set up before ZeroTier was joined: say how to switch, never rewrite fleet.toml
+            print(f"This node listens on 127.0.0.1 only, but this machine now has the ZeroTier address {overlay}.\n"
+                  f"To let other machines reach it, edit {path}:\n"
+                  f'  bind_host = "{overlay}"\n'
+                  f'  public_url = "http://{overlay}:{cfg.port}"\n'
+                  "then restart the node (stop `fleet serve` and start it again).\n"
+                  "Or delete that file and run `fleet setup` again (this issues a new admin token).")
+            return
         print("Start it with `fleet serve`, then pair with `fleet pair`.")
         return
     bind = a.bind or discovery.overlay_address()
@@ -180,9 +189,13 @@ def stdio_config(url: str, token: str) -> dict:
 
 
 def cmd_connect(a: argparse.Namespace) -> None:
-    c = _client(a)
     url, _ = local_endpoint(a)
-    token = _call(c, "POST", "/tokens", json={"name": a.name or a.harness, "role": a.role})["token"]
+    if a.print:  # show only: issue no token
+        token = "<TOKEN>"
+        print(f"# A real run first creates a {a.role} token named '{a.name or a.harness}' and puts it where"
+              " <TOKEN> is.", file=sys.stderr)
+    else:
+        token = _call(_client(a), "POST", "/tokens", json={"name": a.name or a.harness, "role": a.role})["token"]
     commands = harness_commands(a.harness, url, token)
     if commands is None:
         print(f"Add this to {a.harness}'s MCP configuration, then restart it:\n")

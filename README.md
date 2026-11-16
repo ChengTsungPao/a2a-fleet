@@ -130,7 +130,9 @@ flowchart TB
 
 ## 2. 安裝與配對
 
-前提：兩台電腦都加入同一個 [ZeroTier](https://www.zerotier.com/) 網路。要在某台跑哪個 agent，那台就要裝好並登入該 CLI（`claude`、`codex`、`agy`）。
+前提：兩台電腦都加入同一個 [ZeroTier](https://www.zerotier.com/) 網路，而且在 [ZeroTier Central](https://my.zerotier.com/) 的網路成員列表裡**勾選授權（Auth）**每一台；沒授權的成員拿不到 ZeroTier 位址。要從**手機**開網頁，手機也要裝 ZeroTier App、加入同一個網路並同樣被授權。要在某台跑哪個 agent，那台就要裝好並登入該 CLI（`claude`、`codex`、`agy`）。
+
+最好先加入 ZeroTier 再安裝：`fleet setup` 找不到 ZeroTier 位址時只會聽 `127.0.0.1`，其他機器連不到（補救方式見 [7.2](#72-配對與網路)）。
 
 ### 2.1 每台電腦：安裝
 
@@ -149,16 +151,20 @@ gh repo clone ChengTsungPao/a2a-fleet && cd a2a-fleet && ./install.sh
 - 找到這台的 ZeroTier 位址並只在那個位址上提供服務；
 - 建立工作目錄（預設 `~/fleet-work`，agent 只能在這裡面工作）；
 - 寫好設定檔 `~/.a2a-fleet/fleet.toml`；
-- 產生 admin token，印出一次，並存在本機讓 `fleet` 指令免設定。
+- 產生 admin token，印出一次，並存在本機（設定檔旁的 `~/.a2a-fleet/admin.token`）讓 `fleet` 指令免設定。**用瀏覽器或手機登入網頁時貼的就是這個 admin token**；忘了就打開那個檔案看。
 
 接著開一個新的 terminal：
 
 ```bash
-fleet serve          # 啟動節點
+fleet serve          # 啟動節點（會佔住這個 terminal，按 Ctrl+C 停止）
 fleet autostart      # 選用：之後登入時自動啟動
 ```
 
+`fleet serve` 會一直佔住它所在的 terminal，所以下面的 `fleet pair`、`fleet connect` 等指令要在**另一個 terminal** 執行。也可以用 `fleet up`（第一次會先 setup，然後同樣在前景執行），或用 `fleet autostart` 讓它在背景跑。
+
 ### 2.2 配對兩台電腦
+
+兩台都要先啟動節點（`fleet serve` 或 `fleet up`）。以下指令在**另一個 terminal** 執行。
 
 在**已經在跑的那台**（例如桌機）：
 
@@ -189,6 +195,8 @@ fleet ask "你那邊的 GPU 在忙嗎？" --node desktop --agent claude
 
 ```bash
 fleet discover                   # 列出 ZeroTier 內網上的 fleet 節點
+fleet discover --subnet 10.147.0.0/24  # 探索什麼都沒找到時，指定要掃描的網段（例如 Tailscale 或沒被認出的介面）
+fleet pair 482-913 --subnet 10.147.0.0/24   # 配對時也一樣可以指定網段
 fleet pair 482-913 --host 10.147.0.1   # 不靠探索，直接指定對方位址（Tailscale 或不同 port 時用）
 fleet pair --role viewer         # 對方在這台只能看，不能派工（預設 operator）
 fleet unpair laptop              # 取消配對（兩邊各做一次）
@@ -200,9 +208,16 @@ fleet unpair laptop              # 取消配對（兩邊各做一次）
 
 ### 2.3 升級
 
+先停止節點（Ctrl+C 或結束背景程序），再：
+
 ```bash
-# 先停止節點（Ctrl+C 或結束背景程序），再：
-cd a2a-fleet && git pull && ./install.ps1     # 或 ./install.sh
+# macOS / Linux
+cd a2a-fleet && git pull && ./install.sh
+```
+
+```powershell
+# Windows（PowerShell 5.1 不支援 &&）
+cd a2a-fleet; git pull; .\install.ps1
 ```
 
 設定與配對資料都會保留。
@@ -218,7 +233,7 @@ fleet connect antigravity    # Antigravity（指令是 agy）
 fleet connect <其他名稱>     # 印出通用的 stdio 設定，貼進該 harness 的 MCP 設定
 ```
 
-`fleet connect` 會發一個以該 harness 命名的 token（角色 operator，可派工、不可審批），並執行該 harness 自己的 MCP 註冊指令。加 `--print` 只顯示會執行什麼。
+`fleet connect` 會發一個以該 harness 命名的 token（角色 operator，可派工、不可審批），並執行該 harness 自己的 MCP 註冊指令。加 `--print` 只顯示會執行的指令，不發 token，也不改任何東西：指令裡的 token 位置顯示為 `<TOKEN>`，真的執行時才會建立。
 
 各 harness 的支援與驗證狀況：
 
@@ -283,7 +298,7 @@ fleet audit-verify                                           # 驗證稽核鏈
 
 ### 4.3 在瀏覽器（電腦或手機）
 
-開 `http://<這台的 ZeroTier 位址>:8765/`，貼上 token 登入。
+開 `http://<這台的 ZeroTier 位址>:8765/`，貼上 token 登入：自己用時貼 `fleet setup` 印出的 admin token（存在 `~/.a2a-fleet/admin.token`）。手機要先裝 ZeroTier App 並加入、授權（見第 2 節的前提）才連得到。
 
 | 分頁 | 做什麼 |
 |---|---|
@@ -435,7 +450,7 @@ flowchart LR
 | 自動探索只認 ZeroTier 介面 | Tailscale（/32 位址）找不到對方 | `fleet pair <code> --host <ip>` |
 | 探索只問預設 port | 對方用了別的 port 就找不到 | `--port <n>`，或 `--host <ip>:<port>` |
 | 服務本身是 HTTP | 不能直接暴露在公開網路 | 只在 ZeroTier 內用；雲端 hub 要放在 TLS 後面 |
-| `fleet setup` 找不到 ZeroTier 時只聽 `127.0.0.1` | 別台連不到 | 加入 ZeroTier 後改 `bind_host`，或 `fleet setup --bind <ip>` |
+| `fleet setup` 找不到 ZeroTier 時只聽 `127.0.0.1` | 別台連不到 | 加入 ZeroTier 後，編輯 `~/.a2a-fleet/fleet.toml` 把 `bind_host` 與 `public_url` 都改成 ZeroTier 位址，再重啟節點（再跑一次 `fleet setup` 會印出要改的兩行）；或刪掉設定檔重跑 `fleet setup`（會發新的 admin token）。設定檔已存在時 `fleet setup --bind <ip>` **不會**改它 |
 | 筆電闔蓋會睡眠 | 節點離線 | 電源設定改成「闔上蓋子：不做任何動作」；討論室會等它回來 |
 
 ### 7.3 權限與審批
@@ -597,27 +612,27 @@ user_id = "usr-..."
 
 | 需求 | 狀態 | 位置 |
 |---|---|---|
-| MCP `start_task` / `get_status` / `get_log` / `cancel`，Streamable HTTP，非同步 | 完成 | `mcp_server.py` |
+| MCP `start_task` / `get_status` / `get_log` / `cancel_task`，Streamable HTTP，非同步 | 完成 | `entry/mcp_server.py` |
 | Headless `claude -p` / `codex exec`，只回摘要與 `session_id`，可 resume | 完成 | `agents/builtin.py` |
-| 派工封包與 `memory_ref` | 完成 | `models.py`、`memory.py` |
-| 綁 overlay IP、bearer token | 完成 | `auth.py`、`cli.py` |
-| Windows 避坑（`.cmd`、PATH、引號、中文） | 完成 | `agents/__init__.py`、`service.py` |
+| 派工封包與 `memory_ref` | 完成 | `models.py`、`core/memory.py` |
+| 綁 overlay IP、bearer token | 完成 | `auth.py`、`cli/main.py`、`cli/setup.py` |
+| Windows 避坑（`.cmd`、PATH、引號、中文） | 完成 | `agents/__init__.py`、`core/process.py`、`core/service.py` |
 | 治理：policy、審批、稽核 | 完成 | `core/policy.py`、`core/service.py`、`core/store.py` |
 | 功能之間低相依、可獨立運作（本機之間不需要雲端） | 完成，並由測試把關 | [ARCHITECTURE.md §2.3](ARCHITECTURE.md#23-功能之間的獨立性)、`tests/test_architecture.py` |
-| 不同 harness 在 terminal 直接對話 | 完成 | `ask_agent`、`fleet ask`、`mcp_stdio.py` |
-| 多個 agent 互相討論 | 完成 | `conversations.py`、Rooms 分頁 |
+| 不同 harness 在 terminal 直接對話 | 完成 | `ask_agent`、`fleet ask`、`entry/mcp_stdio.py` |
+| 多個 agent 互相討論 | 完成 | `conversations/`、Rooms 分頁 |
 | Claude Code、Codex、Antigravity 都能用 | 完成並實測 | `fleet connect`、`agents/builtin.py` |
-| **別台電腦輕鬆安裝** | 完成 | `install.ps1`、`install.sh`、`fleet setup` |
-| **配對：ZeroTier 內網自己找** | 完成 | `discovery.py`、`pairing.py`、`fleet pair` |
+| **別台電腦輕鬆安裝** | 完成 | `install.ps1`、`install.sh`、`cli/setup.py` 的 `fleet setup` |
+| **配對：ZeroTier 內網自己找** | 完成 | `net/discovery.py`、`net/pairing.py`、`fleet pair` |
 | 配對經雲端 | 不支援 | — |
 | 介面支援電腦與手機 | 完成 | `web/style.css` 的電腦版面 |
-| 手機入口：PWA、一鍵動作、推播 | 完成 | `web/`、`notify.py` |
+| 手機入口：PWA、一鍵動作、推播 | 完成 | `web/`、`core/notify.py` |
 | 聊天機器人：通知與按鈕審批（白名單），樣板可繼承 | 完成 Telegram、LINE、Slack、Discord（通知）；都未對真實平台測過 | `bots/` |
 | 手機控制電腦，可獨立 | 完成（網頁版） | `pc_remote/` |
-| 雲打地的反向通道、路由規則、ping-pong 交接 | 完成 | `link.py`、`fleet.place()`、`conversations.py` |
+| 雲打地的反向通道、路由規則、ping-pong 交接 | 完成 | `net/link.py`、`net/fleet.py` 的 `place()`、`conversations/` |
 | 雲端可擴展、先便宜後昂貴 | 設計與階段 1 映像完成；階段 2 以上未實作 | [ARCHITECTURE.md §7.4](ARCHITECTURE.md#74-aws-分階段部署)、`deploy/` |
 | 沒有雲端時 UI 的顯示 | 完成（「Cloud hub · not open yet」） | `views/fleet.js` |
-| 私有算力池：能力宣告、媒合、計量 | 完成 | `fleet.py`、`store.usage()` |
+| 私有算力池：能力宣告、媒合、計量 | 完成 | `net/fleet.py`、`core/store.py` 的 `usage()` |
 | 冪等、逾期、callback 簽章 | 完成 | — |
 | 跨 agent 記憶：接上 personal-memory-hub | 完成（wiki 頁面） | `core/memory.py` 的 `memory-hub` 來源 |
 | 用聊天軟體對 AI 下任務、一鍵動作 | 完成 | `bots/` 的 `menu`、`do`、`run` |
@@ -635,7 +650,7 @@ user_id = "usr-..."
 
 環境：Windows 11，同一台機器上的多個節點。
 
-- **自動化測試**：155 個，Linux、Windows、macOS 的 CI 都跑；程式碼覆蓋率約 93%（沒涵蓋的主要是真的會動到作業系統的剪貼簿、截圖、媒體鍵、電源）。
+- **自動化測試**：163 個（每個測試最多 120 秒），Linux、Windows、macOS 的 CI 都跑（Linux 另外以 Python 3.11 跑一次）；程式碼覆蓋率約 93%（沒涵蓋的主要是真的會動到作業系統的剪貼簿、截圖、媒體鍵、電源）。
 - **安裝與配對**：
   - `install.ps1` 在隔離的位置完整跑過（安裝、`fleet setup` 偵測到真實的 ZeroTier 位址）。
   - 兩個節點綁在真實的 ZeroTier 位址上，`fleet discover` 掃描真實的 /24 子網找到彼此，`fleet pair` 以配對碼配對，之後互相 `fleet ask` 成功；重啟後配對仍在。
@@ -671,10 +686,10 @@ user_id = "usr-..."
 |---|---|
 | 1 | 兩台實體機器經 ZeroTier 實測安裝、配對與對話 |
 | 2 | AWS 階段 1：建一台 hub，地端用 uplink 連上；配對經 hub |
-| 3 | 用量配額、設定熱重載；Tailscale 探索 |
+| 3 | 設定熱重載；Tailscale 探索（用量配額已完成，見 [docs/POOL.md](docs/POOL.md)） |
 | 4 | pc_remote：原生 App（同一組 API）、觸控板與鍵盤輸入 |
 | 5 | AWS 階段 2：PostgreSQL 後端、S3 log |
-| 6 | 單一任務的 `WAITING_FOR_EDGE`；對話的主持人策略；語音入口；接上 personal-memory-hub；更多聊天平台（WhatsApp、Teams） |
+| 6 | 單一任務的 `WAITING_FOR_EDGE`；對話的主持人策略；語音入口；更多聊天平台（WhatsApp、Teams） |
 
 ## 11. 開發與測試
 

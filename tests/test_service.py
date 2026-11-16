@@ -124,8 +124,10 @@ def test_action_agent_runs_only_whitelisted_names(svc, operator):
 
 def test_queue_respects_concurrency_limit(svc, operator):
     ids = [svc.submit(P(agent="sleep", instruction="x"), operator).id for _ in range(3)]
+    wait_status(svc, ids[0], TaskStatus.RUNNING)
     wait_status(svc, ids[1], TaskStatus.RUNNING)
-    time.sleep(0.3)
+    # both workers are busy running, so the third id is still unclaimed in the queue
+    assert list(svc._queue.queue) == [ids[2]]
     assert svc.get(ids[2]).status is TaskStatus.QUEUED
     for i in ids:
         svc.cancel(i, operator)
