@@ -49,11 +49,14 @@ def build_router(cfg: RemoteConfig, host: Host, prefix: str = "/api/v1/remote") 
         return host.require(permission)
 
     def os_call(fn: Callable[..., Any], *args: Any) -> Any:
-        """Run an operating-system operation; one with no implementation here is a 501."""
+        """Run an operating-system operation; one with no implementation here is a 501,
+        one whose OS tool failed or timed out is a 503."""
         try:
             return fn(*args)
         except system.Unsupported as e:
             raise HTTPException(501, str(e)) from e
+        except RuntimeError as e:
+            raise HTTPException(503, str(e)) from e
 
     @r.get("/info")
     def info() -> dict[str, Any]:

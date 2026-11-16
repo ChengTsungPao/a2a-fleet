@@ -195,23 +195,38 @@ def clipboard_get() -> str:
     return r.stdout
 
 
+def _copy(argv: list[str], text: str, timeout: int = 15) -> None:
+    """Feed text to a clipboard copy tool. Its output is not captured: xclip and wl-copy
+    fork a child that keeps owning the selection and would hold captured pipes open."""
+    try:
+        r = subprocess.run(argv, input=text, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError(f"{argv[0]} timed out setting the clipboard") from e
+    if r.returncode != 0:
+        raise RuntimeError(f"{argv[0]} failed to set the clipboard (exit code {r.returncode})")
+
+
 def clipboard_set(text: str) -> None:
     if WIN:
         # Set-Clipboard rejects an empty value, so empty text clears the clipboard instead.
-        r = _run([*_PS, "[Console]::InputEncoding=[Text.Encoding]::UTF8; $t=[Console]::In.ReadToEnd(); "
-                        "if ($t.Length) { Set-Clipboard -Value $t } else { "
-                        "Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Clipboard]::Clear() }"],
-                 input_text=text)
+        try:
+            r = _run([*_PS, "[Console]::InputEncoding=[Text.Encoding]::UTF8; $t=[Console]::In.ReadToEnd(); "
+                            "if ($t.Length) { Set-Clipboard -Value $t } else { "
+                            "Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Clipboard]::Clear() }"],
+                     input_text=text)
+        except subprocess.TimeoutExpired as e:
+            raise RuntimeError("powershell timed out setting the clipboard") from e
+        if r.returncode != 0:
+            raise RuntimeError(r.stderr.strip() or "could not set the clipboard")
     elif MAC:
-        r = _run(["pbcopy"], input_text=text)
+        _copy(["pbcopy"], text)
     elif shutil.which("wl-copy"):
-        r = _run(["wl-copy"], input_text=text)
+        _copy(["wl-copy"], text)
     elif shutil.which("xclip"):
-        r = _run(["xclip", "-selection", "clipboard"], input_text=text)
+        _copy(["xclip", "-selection", "clipboard"], text)
     else:
         raise Unsupported("no clipboard tool found (install wl-clipboard or xclip)")
-    if r.returncode != 0:
-        raise RuntimeError(r.stderr.strip() or "could not set the clipboard")
 
 
 # ---- screenshot ----
