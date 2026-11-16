@@ -1,0 +1,81 @@
+name: Release
+
+# Builds the standalone `fleet` executable for Windows, macOS and Linux.
+# - On a tag like v0.3.0: builds, smoke-tests and attaches the files to a GitHub Release.
+# - Run by hand, or on a pull request that touches packaging: builds and smoke-tests only,
+#   keeping the files as artifacts.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+  pull_request:   # a change to how the executable is built is checked by building it
+    paths: ["packaging/**", ".github/workflows/release.yml", "pyproject.toml"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            asset: fleet-linux-x86_64
+            built: dist/fleet
+          - os: windows-latest
+            asset: fleet-windows-x86_64.exe
+            built: dist/fleet.exe
+          - os: macos-latest
+            asset: fleet-macos-arm64
+            built: dist/fleet
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync
+      - name: Build
+        run: uv run --with pyinstaller python packaging/build.py
+      - name: Smoke test the executable
+        shell: bash
+        run: |
+          set -e
+          export FLEET_HOME="$RUNNER_TEMP/fleet-home"
+          "${{ matrix.built }}" --help > /dev/null
+          "${{ matrix.built }}" setup --bind 127.0.0.1 --port 8765 --node-name ci --workdir "$RUNNER_TEMP/work" > /dev/null
+          "${{ matrix.built }}" serve --log-level warning &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8765/healthz && break || sleep 1; done
+          curl -sf http://127.0.0.1:8765/healthz | grep -q '"status":"ok"'
+          curl -sf -o /dev/null http://127.0.0.1:8765/static/views/fleet.js
+          curl -sf -o /dev/null http://127.0.0.1:8765/remote/
+          "${{ matrix.built }}" nodes | grep -q online
+          "${{ matrix.built }}" pc-remote serve --help > /dev/null
+      - name: Name the file for its platform
+        shell: bash
+        run: mkdir -p out && cp "${{ matrix.built }}" "out/${{ matrix.asset }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: out/${{ matrix.asset }}
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv build
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Checksums
+        run: cd out && sha256sum * > SHA256SUMS
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" out/* dist/*.whl install/get.ps1 install/get.sh --generate-notes
