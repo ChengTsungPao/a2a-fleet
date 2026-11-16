@@ -1,6 +1,6 @@
 // New task: node, agent and instruction are required; everything else is optional.
 
-import { api, chatAgents, fill, guard, h, onlineNodes, option, prefs, submitOnCtrlEnter, taskHref } from "../lib.js";
+import { api, chatAgents, fill, guard, h, onlineNodes, option, prefs, submitOnCtrlEnter, taskHref, uuid } from "../lib.js";
 
 export async function view(render, _args, q) {
   const list = await onlineNodes();
@@ -40,7 +40,7 @@ export async function view(render, _args, q) {
         const t = await api("/tasks", { method: "POST", body: {
           target_node: node.value, agent: agent.value, instruction: instruction.value, workdir: workdir.value || null,
           requires: node.value === "auto" ? words(requires) : [], memory_ref: words(mem), resume_session: resume.value || null,
-          timeout_s: timeout.value ? Number(timeout.value) : null, idempotency_key: crypto.randomUUID?.() } });
+          timeout_s: timeout.value ? Number(timeout.value) : null, idempotency_key: uuid() } });
         prefs.set("draft", null); prefs.set("node", node.value); prefs.set("agent", agent.value);
         location.hash = taskHref(t);
       } finally { submit.disabled = false; }

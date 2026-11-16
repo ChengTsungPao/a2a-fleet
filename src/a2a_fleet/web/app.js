@@ -30,7 +30,9 @@ function loginView() {
     class: "card", style: "max-width:420px;margin:12vh auto 0",
     onsubmit: async (e) => {
       e.preventDefault();
-      const r = await fetch("/api/v1/me", { headers: { Authorization: "Bearer " + input.value.trim() } });
+      let r;
+      try { r = await fetch("/api/v1/me", { headers: { Authorization: "Bearer " + input.value.trim() } }); }
+      catch { err.textContent = "Could not reach this node. Check the connection and try again."; return; }
       if (r.ok) { prefs.set("token", input.value.trim()); session.me = await r.json(); route(); }
       else err.textContent = "That token was not accepted.";
     },
@@ -38,6 +40,23 @@ function loginView() {
     h("p", { class: "muted small" }, "Paste an access token for this node. Create one with ", h("code", {}, "fleet token new"), "."),
     h("label", { htmlFor: "token" }, "Access token"), input, err,
     h("div", { class: "actions" }, h("button", { class: "primary" }, "Sign in")));
+}
+
+// The name of a page, for the window title.
+function pageTitle(name, args, signedIn) {
+  if (!signedIn) return "Sign in";
+  if (name === "rooms" && args.length) return args[0] === "new" ? "New conversation" : "Conversation";
+  if (name === "tasks" && args.length) return "Task";
+  return { map: "Map", rooms: "Conversations", tasks: "Tasks", approvals: "Approvals", audit: "Audit log", new: "New task" }[name] || "";
+}
+
+// After a route change, move focus to the new page's heading (or the page) so keyboard and
+// screen-reader users start there, unless the page already focused one of its own fields.
+function focusPage(view) {
+  if (view.contains(document.activeElement)) return;
+  const target = view.querySelector("h1") || view;
+  if (target !== view) target.tabIndex = -1;
+  target.focus({ preventScroll: true });
 }
 
 async function route() {
@@ -49,13 +68,15 @@ async function route() {
   document.querySelectorAll(".tabs a").forEach((a) =>
     a.dataset.tab === name ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   $(".tabs").hidden = $(".fab").hidden = !signedIn;
-  if (!signedIn) return fill(view, loginView());
+  const title = pageTitle(name, args, signedIn);
+  document.title = title ? `${title} · Fleet` : "Fleet";
+  if (!signedIn) { fill(view, loginView()); return focusPage(view); }
 
   // The floating button starts whatever the current section is about.
   const inRooms = name === "rooms";
   $(".fab").hidden = name === "new" || (inRooms && args.length > 0);
   $(".fab").href = inRooms ? "#/rooms/new" : "#/new";
-  $(".fab span").textContent = inRooms ? "New conversation" : "New task";
+  $(".fab .fab-label").textContent = inRooms ? "New conversation" : "New task";
 
   try {
     if (!session.me) session.me = await api("/me");
@@ -65,6 +86,7 @@ async function route() {
   } catch (e) {
     if (isCurrent(gen) && e.status !== 401) fill(view, h("div", { class: "banner bad" }, e.message));
   }
+  if (isCurrent(gen)) focusPage(view);
   refreshBadge();
 }
 
