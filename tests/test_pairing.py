@@ -51,11 +51,11 @@ def test_the_code_is_the_only_way_in(two):
     r = b.api("POST", "/pair/join", json={"url": a.url, "code": wrong})
     assert r.status_code == 403 and "wrong pairing code" in r.json()["detail"]
     assert b.api("GET", "/nodes").json()[0]["name"] == "lap" and len(b.api("GET", "/nodes").json()) == 1
-    # the window locks after too many wrong guesses
+    # an address that guesses wrong too often is locked out, even with the right code
     for _ in range(4):
         httpx.post(a.url + "/pair/claim", json={**claim, "code": wrong})
-    assert a.api("GET", "/pair/status").json()["open"] is False
-    assert b.api("POST", "/pair/join", json={"url": a.url, "code": code}).status_code == 403
+    r = b.api("POST", "/pair/join", json={"url": a.url, "code": code})
+    assert r.status_code == 403 and "too many wrong pairing codes" in r.json()["detail"]
     # a code works once
     code = pair(a, b)
     assert httpx.post(a.url + "/pair/claim", json={**claim, "node": "other", "code": code}).status_code == 403

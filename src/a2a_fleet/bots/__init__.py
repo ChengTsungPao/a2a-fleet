@@ -59,7 +59,7 @@ class Action:
 class Incoming:
     """Something a person did in the chat: pressed a button, or typed text."""
 
-    sender: str  # platform id of who did it (chat id, user id)
+    sender: str  # platform id of the person who did it (user id), checked against the allow-list
     text: str | None = None
     press: str | None = None  # the `data` of the pressed Action
     raw: Any = None  # the platform's own event, for reply()
@@ -254,15 +254,22 @@ class ChatBot:
             self.service.store.audit("system", "bot.webhook_rejected", None, bot=self.name, reason="bad signature")
             return 401, {"detail": "bad signature"}
         for incoming in self.parse(headers, body):
-            self.handle(incoming)
+            self._handle_one(incoming)
         return 200, {"ok": True}
 
     # ---- polling platforms ----
     def poll_once(self) -> int:
         events = self.fetch()
         for incoming in events:
-            self.handle(incoming)
+            self._handle_one(incoming)
         return len(events)
+
+    def _handle_one(self, incoming: Incoming) -> None:
+        """One event of a batch: a failure is logged and the rest of the batch still runs."""
+        try:
+            self.handle(incoming)
+        except Exception:
+            log.exception("%s bot %s could not handle an event from %s", self.kind, self.name, incoming.sender)
 
     def run(self) -> None:
         while not self._stop.is_set():
