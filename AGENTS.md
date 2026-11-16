@@ -27,13 +27,14 @@ src/a2a_fleet/
   core/           任務、子程序、政策、儲存、記憶、通知
   agents/         agent adapter（一種 harness 一個類別）
   bots/           聊天機器人：ChatBot 樣板 + 各平台
+  pool/           選用：每人用量配額（設定了 [pool.quotas] 才掛上去）
   auth.py config.py state.py models.py
   web/            Fleet UI（免 build 的 ES module）
 src/pc_remote/    電腦控制，獨立套件
 tests/  deploy/  docs/img/  install.ps1  install.sh
 ```
 
-依賴方向只有一個：`cli` → `app` → `entry` → `conversations` → `net` → `core` → `agents`、`bots` → `auth`、`config`、`state`、`models`。**`tests/test_architecture.py` 會讀每個 import 檢查這個方向**；它失敗時，不是把依賴改對，就是連同 `ARCHITECTURE.md` 一起更新允許表，不要只改測試。
+依賴方向只有一個：`cli` → `app` → `entry` → `conversations` → `net` → `core` → `agents`、`bots` → `auth`、`config`、`state`、`models`。選用的 `pool`（用量配額）在旁邊：只有 `app` 匯入它，它只依賴 `core`、`auth`、`config`、`models`。**`tests/test_architecture.py` 會讀每個 import 檢查這個方向**；它失敗時，不是把依賴改對，就是連同 `ARCHITECTURE.md` 一起更新允許表，不要只改測試。
 
 要加東西先看 ARCHITECTURE.md 的「擴充點」：多數擴充是「繼承一個類別或註冊一個函式」，不需要改核心。功能之間要能獨立運作（見 ARCHITECTURE.md §2.3）：本機之間的使用不可以依賴雲端。
 

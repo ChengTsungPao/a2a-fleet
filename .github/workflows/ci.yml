@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:   # the release workflow runs these same checks on the tagged commit
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -11,13 +15,18 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.12"]
+        include:
+          - os: ubuntu-latest   # the oldest Python pyproject.toml allows
+            python: "3.11"
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
-          python-version: "3.12"
-      - run: uv sync
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked
       - name: Lint
         run: uv run ruff check src tests
       - name: Tests

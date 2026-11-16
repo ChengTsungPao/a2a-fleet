@@ -128,6 +128,12 @@ def test_setup_picks_the_overlay_address_and_saves_the_admin_token(tmp_path, cap
     monkeypatch.setattr(discovery, "overlay_address", lambda: None)
     out, _ = run(capsys, "--config", str(tmp_path / "other" / "fleet.toml"), "setup", "--workdir", str(tmp_path / "w2"))
     assert "No ZeroTier interface" in out and load_config(tmp_path / "other" / "fleet.toml").bind_host == "127.0.0.1"
+    # ZeroTier joined later: setup tells how to switch, and leaves fleet.toml alone
+    before = (tmp_path / "other" / "fleet.toml").read_bytes()
+    monkeypatch.setattr(discovery, "overlay_address", lambda: "10.9.8.6")
+    out, _ = run(capsys, "--config", str(tmp_path / "other" / "fleet.toml"), "setup")
+    assert 'bind_host = "10.9.8.6"' in out and 'public_url = "http://10.9.8.6:8765"' in out and "restart" in out
+    assert (tmp_path / "other" / "fleet.toml").read_bytes() == before
 
 
 def test_local_commands_need_no_environment_after_setup(node, capsys, monkeypatch):
@@ -198,10 +204,12 @@ def test_pair_with_an_explicit_host(tmp_path, capsys, monkeypatch):
 
 
 def test_connect_prints_what_it_would_run(node, as_admin, capsys):
-    out, _ = run(capsys, "connect", "claude", "--print")
-    assert out.startswith("claude mcp add --transport http") and f"{node.url}/mcp" in out and "Bearer flt_" in out
+    out, err = run(capsys, "connect", "claude", "--print")
+    assert out.startswith("claude mcp add --transport http") and f"{node.url}/mcp" in out
+    assert "Bearer <TOKEN>" in out and "flt_" not in out and "real run" in err
+    assert "token.issued" not in node.api("GET", "/audit").text  # --print issues no token
     out, _ = run(capsys, "connect", "codex", "--print")
-    assert out.startswith("codex mcp add fleet") and "mcp-stdio" in out
+    assert out.startswith("codex mcp add fleet") and "mcp-stdio" in out and "FLEET_TOKEN=<TOKEN>" in out
     out, _ = run(capsys, "connect", "antigravity", "--print")
     assert out.startswith("agy mcp add --header")
     out, _ = run(capsys, "connect", "some-editor")

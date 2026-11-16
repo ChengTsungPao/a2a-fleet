@@ -1,5 +1,10 @@
-# Cloud hub (the node that runs on AWS). Copy to /data/fleet.toml on the hub.
-# Create tokens with:  fleet --config /data/fleet.toml token new --name <name> --role <role>
+# Cloud hub (the node that runs on AWS). A complete fleet.toml: copy it as-is to
+# /data/fleet.toml on the hub (no `fleet init` first), then add tokens. With the
+# Dockerfile's named volume:
+#   docker run --rm -i -v fleet-data:/data a2a-fleet sh -c 'cat > /data/fleet.toml' < deploy/hub.example.toml
+#   docker run --rm -v fleet-data:/data a2a-fleet fleet token new --name admin --role admin
+#   docker run --rm -v fleet-data:/data a2a-fleet fleet token new --name desktop --role operator --forwarder
+# `fleet token new` appends [[auth.tokens]] entries to this file.
 node_name = "hub"
 node_kind = "cloud"
 port = 8765
