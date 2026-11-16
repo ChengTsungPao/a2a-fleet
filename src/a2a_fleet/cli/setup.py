@@ -2,8 +2,8 @@
 
 These commands are meant to be the whole onboarding of a new computer:
 
-    fleet setup            # write the config, pick the ZeroTier address, create the admin token
-    fleet serve            # (or `fleet autostart` to run at login)
+    fleet up               # first run: setup (config, ZeroTier address, admin token); then serve
+    fleet autostart        # optional: start at every login
     fleet pair             # on a machine already in the fleet: shows a code
     fleet pair 482-913     # on the new machine: finds the other one and pairs
     fleet connect claude   # register the fleet's MCP server with a harness
@@ -70,6 +70,26 @@ def cmd_setup(a: argparse.Namespace) -> None:
           "  3. fleet connect claude        let Claude Code (or codex, antigravity, ...) use the fleet")
 
 
+def cmd_up(a: argparse.Namespace) -> None:
+    """Everything a newcomer needs in one command: set up if this is the first run, then serve."""
+    from .main import cmd_serve
+
+    path = config_path(a.config)
+    if not path.exists():
+        cmd_setup(a)
+        print()
+    cfg = load_config(path)
+    url = f"http://{cfg.bind_host}:{cfg.port}/"
+    print(f"Starting node '{cfg.node_name}'. Open {url} in a browser (computer or phone) and sign in with the\n"
+          f"admin token. To add another computer: run `fleet pair` there or in a second terminal here.\n"
+          "Press Ctrl+C to stop.\n")
+    if a.open:
+        import webbrowser
+
+        webbrowser.open(url)
+    cmd_serve(argparse.Namespace(config=a.config, host=None, port=None, allow_any_interface=False, log_level="warning"))
+
+
 # ---- discover ----
 def _scan(a: argparse.Namespace) -> list[dict]:
     ports = a.port or [discovery.DEFAULT_PORT]
@@ -133,6 +153,9 @@ def cmd_unpair(a: argparse.Namespace) -> None:
 
 # ---- connect a harness ----
 def _fleet_command() -> str:
+    """How another program should start `fleet` on this machine."""
+    if getattr(sys, "frozen", False):  # the standalone executable: it is its own path
+        return sys.executable
     return shutil.which("fleet") or "fleet"
 
 
@@ -218,12 +241,20 @@ def cmd_autostart(a: argparse.Namespace) -> None:
 
 
 def register(sub: argparse._SubParsersAction) -> None:
+    def setup_args(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--node-name")
+        p.add_argument("--workdir", help="folder tasks may work in (default: ~/fleet-work)")
+        p.add_argument("--bind", help="IP to listen on (default: this machine's ZeroTier address)")
+        p.add_argument("--port", type=int, default=discovery.DEFAULT_PORT)
+
     s = sub.add_parser("setup", help="set this computer up as a node (config, ZeroTier address, admin token)")
-    s.add_argument("--node-name")
-    s.add_argument("--workdir", help="folder tasks may work in (default: ~/fleet-work)")
-    s.add_argument("--bind", help="IP to listen on (default: this machine's ZeroTier address)")
-    s.add_argument("--port", type=int, default=discovery.DEFAULT_PORT)
+    setup_args(s)
     s.set_defaults(fn=cmd_setup)
+
+    s = sub.add_parser("up", help="the one command to start: sets up on first run, then serves")
+    setup_args(s)
+    s.add_argument("--open", action="store_true", help="open the web page in the default browser")
+    s.set_defaults(fn=cmd_up)
 
     def scan_args(p: argparse.ArgumentParser) -> None:
         p.add_argument("--subnet", action="append", help="scan this subnet instead of the ZeroTier one (repeatable)")
