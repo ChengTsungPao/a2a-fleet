@@ -50,3 +50,49 @@ def test_packaging_files_agree_on_asset_names():
     assert assets[1] in get_sh and assets[2] in get_sh
     build = (ROOT / "packaging/build.py").read_text(encoding="utf-8")
     assert '"--collect-data", "a2a_fleet"' in build and '"--collect-data", "pc_remote"' in build  # the web pages ship inside
+
+
+def _entry():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("fleet_entry", ROOT / "packaging/fleet_entry.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _run_entry(monkeypatch, argv):
+    """Run the standalone entry point with `argv`; return which program got which arguments."""
+    import pc_remote.standalone
+
+    calls = []
+    monkeypatch.setattr(pc_remote.standalone, "main", lambda args=None: calls.append(("pc-remote", args)))
+    monkeypatch.setattr(cli_main, "main", lambda args=None: calls.append(("fleet", list(sys.argv[1:]))))
+    monkeypatch.setattr(sys, "argv", argv)
+    _entry().main()
+    return calls
+
+
+def test_standalone_entry_routes_fleet_pc_remote(monkeypatch):
+    assert _run_entry(monkeypatch, ["fleet", "pc-remote", "serve", "--help"]) == [("pc-remote", ["serve", "--help"])]
+    assert _run_entry(monkeypatch, [r"C:\x\fleet.exe", "pc-remote", "serve"]) == [("pc-remote", ["serve"])]
+
+
+def test_standalone_entry_named_pc_remote_is_pc_remote(monkeypatch):
+    assert _run_entry(monkeypatch, ["/opt/bin/pc-remote", "serve", "--help"]) == [("pc-remote", ["serve", "--help"])]
+    assert _run_entry(monkeypatch, [r"C:\x\pc-remote.exe", "--help"]) == [("pc-remote", ["--help"])]
+
+
+def test_standalone_entry_runs_fleet_otherwise(monkeypatch):
+    assert _run_entry(monkeypatch, ["fleet", "--help"]) == [("fleet", ["--help"])]
+    assert _run_entry(monkeypatch, ["fleet"]) == [("fleet", [])]
+
+
+def test_deploy_examples_are_complete_configs():
+    """hub.example.toml is copied in as the whole fleet.toml, so it must load on its own."""
+    import tomllib
+
+    from a2a_fleet.config import Config
+
+    hub = Config.model_validate(tomllib.loads((ROOT / "deploy/hub.example.toml").read_text(encoding="utf-8")))
+    assert hub.node_name == "hub" and hub.node_kind == "cloud" and hub.allowed_workdirs == []

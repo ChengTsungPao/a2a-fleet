@@ -26,6 +26,7 @@ def finish_all(svc):
         if not any(t.status.value in ("queued", "running") for t in svc.list(limit=100)):
             return
         time.sleep(0.02)
+    raise AssertionError("tasks still queued or running after 8 s")
 
 
 def test_without_configuration_nothing_is_limited_or_even_loaded(tmp_path):
