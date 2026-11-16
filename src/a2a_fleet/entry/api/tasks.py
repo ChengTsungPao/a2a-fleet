@@ -25,7 +25,7 @@ def routes(r: APIRouter, fleet: Fleet) -> None:
     @r.get("/node")
     async def node() -> dict[str, Any]:
         caller().require("read")
-        return fleet.local.node_info()
+        return fleet.node_info()
 
     @r.get("/nodes")
     async def nodes() -> list[dict[str, Any]]:

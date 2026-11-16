@@ -4,13 +4,14 @@
 
 import { $, api, fill, h, isCurrent, newPage, nodes, prefs, session } from "./lib.js";
 import { view as fleet } from "./views/fleet.js";
+import { view as map } from "./views/map.js";
 import { view as rooms } from "./views/rooms.js";
 import { view as tasks } from "./views/tasks.js";
 import { view as approvals } from "./views/approvals.js";
 import { view as audit } from "./views/audit.js";
 import { view as compose } from "./views/compose.js";
 
-const ROUTES = { fleet, rooms, tasks, approvals, audit, new: compose };
+const ROUTES = { fleet, map, rooms, tasks, approvals, audit, new: compose };
 
 async function refreshBadge() {
   if (!prefs.get("token")) return;
