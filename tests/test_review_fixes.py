@@ -10,11 +10,11 @@ from fastapi.testclient import TestClient
 import pc_remote.system as system
 from a2a_fleet.agents import load_adapters
 from a2a_fleet.app import create_app
-from a2a_fleet.auth import Principal
+from a2a_fleet.auth import Principal, originator
 from a2a_fleet.config import AgentConfig
 from a2a_fleet.conversations import ConversationSpec
 from a2a_fleet.core.policy import PolicyError
-from a2a_fleet.core.service import Conflict, originator, whole_characters
+from a2a_fleet.core.service import Conflict, whole_characters
 from a2a_fleet.models import ApprovalDecision, DelegationPacket, TaskStatus
 
 

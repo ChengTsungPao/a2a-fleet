@@ -122,6 +122,23 @@ class CloudConfig(BaseModel):
     tier: int = 1  # see README: deployment tiers
 
 
+class Quota(BaseModel):
+    """Upper bounds for one caller within the pool's time window. Unset means unlimited."""
+
+    tasks: int | None = Field(None, ge=0)
+    run_minutes: float | None = Field(None, ge=0)
+    cost_usd: float | None = Field(None, ge=0)
+
+
+class PoolConfig(BaseModel):
+    """Sharing this node with other people (see docs/POOL.md). Empty means no limits."""
+
+    window_days: float = Field(1, gt=0)
+    # caller name -> quota; "*" applies to every caller without an entry of its own.
+    # A caller is judged by its originator: "desktop>phone" counts against "phone".
+    quotas: dict[str, Quota] = {}
+
+
 class Config(BaseModel):
     node_name: str
     node_kind: Literal["edge", "cloud"] = "edge"
@@ -146,6 +163,7 @@ class Config(BaseModel):
     default_callbacks: list[str] = []
     peers: list[PeerConfig] = []
     uplinks: list[UplinkConfig] = []
+    pool: PoolConfig = PoolConfig()
     cloud: CloudConfig | None = None
     remote: RemoteConfig = RemoteConfig()  # phone control of this computer (pc_remote)
     # How long a conversation keeps retrying a participant whose node is offline.

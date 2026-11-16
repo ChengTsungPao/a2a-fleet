@@ -38,6 +38,11 @@ class Principal:
             raise PermissionError(f"token '{self.name}' (role {self.role}) lacks scope '{scope}'")
 
 
+def originator(name: str) -> str:
+    """Who a request really came from: the last hop of "node>...>originator"."""
+    return name.rsplit(">", 1)[-1]
+
+
 current_principal: contextvars.ContextVar[Principal | None] = contextvars.ContextVar(
     "current_principal", default=None
 )
