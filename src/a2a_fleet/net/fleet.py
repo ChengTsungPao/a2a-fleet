@@ -5,6 +5,10 @@ Every operation takes a node name. If it is this node (or omitted) the local
 peer through its transport (see transports.py), carrying the original
 caller's name for the peer's audit log. `target_node = "auto"` picks a node
 by labels, agent availability and load.
+
+Every operation checks the caller's own scope here, before it is handled
+locally or forwarded: the peer only sees the forwarder token's role, so the
+effective permission is the lower of the two.
 """
 from __future__ import annotations
 
@@ -67,6 +71,8 @@ class Fleet:
 
     # ---- nodes and placement ----
     async def nodes(self, caller: Principal) -> list[dict[str, Any]]:
+        caller.require("read")
+
         async def probe(name: str) -> dict[str, Any]:
             try:
                 return await self._peer(name, caller, "GET", "/node")
@@ -104,8 +110,8 @@ class Fleet:
 
     # ---- task operations ----
     async def submit(self, packet: DelegationPacket, caller: Principal) -> dict[str, Any]:
+        caller.require("run")
         if packet.target_node == AUTO:
-            caller.require("run")
             packet = packet.model_copy(update={"target_node": await self.place(packet, caller)})
         if self.is_local(packet.target_node):
             return self.local.submit(packet, caller).model_dump(mode="json")
@@ -113,12 +119,14 @@ class Fleet:
                                 json=packet.model_dump(mode="json"))
 
     async def get(self, task_id: str, node: str | None, caller: Principal) -> dict[str, Any]:
+        caller.require("read")
         if self.is_local(node):
             return self.local.get(task_id).model_dump(mode="json")
         return await self._peer(node, caller, "GET", f"/tasks/{task_id}")
 
     async def list(self, node: str | None, caller: Principal, status: list[str] | None = None,
                    limit: int = 50, before: float | None = None) -> list[dict[str, Any]]:
+        caller.require("read")
         if self.is_local(node):
             statuses = [TaskStatus(s) for s in status] if status else None
             return [t.model_dump(mode="json") for t in self.local.list(statuses, limit, before)]
@@ -127,30 +135,35 @@ class Fleet:
 
     async def log(self, task_id: str, node: str | None, caller: Principal, offset: int = 0,
                   limit: int = 65536, stream: str = "stdout") -> dict[str, Any]:
+        caller.require("read")
         if self.is_local(node):
             return self.local.read_log(task_id, offset, limit, stream).model_dump()
         return await self._peer(node, caller, "GET", f"/tasks/{task_id}/log",
                                 params={"offset": offset, "limit": limit, "stream": stream})
 
     async def cancel(self, task_id: str, node: str | None, caller: Principal) -> dict[str, Any]:
+        caller.require("run")
         if self.is_local(node):
             return self.local.cancel(task_id, caller).model_dump(mode="json")
         return await self._peer(node, caller, "POST", f"/tasks/{task_id}/cancel")
 
     async def decide(self, task_id: str, node: str | None, decision: ApprovalDecision,
                      caller: Principal) -> dict[str, Any]:
+        caller.require("approve")
         if self.is_local(node):
             return self.local.decide(task_id, decision, caller).model_dump(mode="json")
         return await self._peer(node, caller, "POST", f"/tasks/{task_id}/approval",
                                 json=decision.model_dump())
 
     async def usage(self, node: str | None, caller: Principal, days: float = 7) -> list[dict[str, Any]]:
+        caller.require("read")
         if self.is_local(node):
             return self.local.store.usage(time.time() - days * 86400)
         return await self._peer(node, caller, "GET", "/usage", params={"days": days})
 
     async def audit(self, node: str | None, caller: Principal, limit: int = 100,
                     before_seq: int | None = None, task_id: str | None = None) -> list[dict[str, Any]]:
+        caller.require("read")
         if self.is_local(node):
             events = self.local.store.list_audit(min(max(limit, 1), 1000), before_seq, task_id)
             return [e.model_dump() for e in events]
@@ -158,6 +171,7 @@ class Fleet:
                                 {"limit": limit, "before_seq": before_seq, "task_id": task_id})
 
     async def verify_audit(self, node: str | None, caller: Principal) -> dict[str, Any]:
+        caller.require("read")
         if self.is_local(node):
             return self.local.store.verify_audit()
         return await self._peer(node, caller, "GET", "/audit/verify")
