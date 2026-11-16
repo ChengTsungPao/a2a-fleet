@@ -19,6 +19,8 @@ import base64
 import hashlib
 import hmac
 import json
+import threading
+from collections import OrderedDict
 from typing import Any, Mapping
 
 import httpx
@@ -27,11 +29,32 @@ from . import Action, ChatBot, Incoming, register_bot
 
 API = "https://api.line.me/v2/bot/message/"
 TEXT_LIMIT = 4900  # LINE allows 5000 characters per text message
+SEEN_EVENTS = 1000  # recent webhookEventIds remembered, so a repeated delivery is applied once
 
 
 @register_bot("line")
 class LineBot(ChatBot):
     receives = "webhook"
+
+    def __init__(self, service, name, cfg):
+        super().__init__(service, name, cfg)
+        self._seen_events: OrderedDict[str, None] = OrderedDict()
+        self._seen_lock = threading.Lock()
+
+    def _first_delivery(self, event: dict[str, Any]) -> bool:
+        """False for a redelivery or an event id seen recently (a replayed or repeated request)."""
+        if (event.get("deliveryContext") or {}).get("isRedelivery"):
+            return False
+        event_id = event.get("webhookEventId")
+        if not event_id:
+            return True
+        with self._seen_lock:
+            if event_id in self._seen_events:
+                return False
+            self._seen_events[event_id] = None
+            if len(self._seen_events) > SEEN_EVENTS:
+                self._seen_events.popitem(last=False)
+        return True
 
     def _post(self, method: str, payload: dict[str, Any]) -> None:
         r = httpx.post(API + method, json=payload, timeout=15,
@@ -60,6 +83,8 @@ class LineBot(ChatBot):
     def parse(self, headers: Mapping[str, str], body: bytes) -> list[Incoming]:
         events = []
         for event in json.loads(body).get("events", []):
+            if not self._first_delivery(event):
+                continue
             source = event.get("source", {})
             sender = source.get("userId") or source.get("groupId") or source.get("roomId") or ""
             if event.get("type") == "postback":

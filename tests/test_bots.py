@@ -190,9 +190,11 @@ def test_telegram_buttons_and_commands(svc, http, operator):
         {"text": "Approve", "callback_data": f"a:{task.id}"}, {"text": "Reject", "callback_data": f"r:{task.id}"}]
 
     http.updates = [
-        {"update_id": 5, "callback_query": {"id": "q1", "data": f"a:{task.id}", "message": {"message_id": 9, "chat": {"id": 666}}}},
-        {"update_id": 6, "callback_query": {"id": "q2", "data": f"a:{task.id}", "message": {"message_id": 9, "chat": {"id": 42}}}},
-        {"update_id": 7, "message": {"text": "pending", "chat": {"id": 42}}},
+        {"update_id": 5, "callback_query": {"id": "q1", "data": f"a:{task.id}", "from": {"id": 666},
+                                            "message": {"message_id": 9, "chat": {"id": 666}}}},
+        {"update_id": 6, "callback_query": {"id": "q2", "data": f"a:{task.id}", "from": {"id": 42},
+                                            "message": {"message_id": 9, "chat": {"id": 42}}}},
+        {"update_id": 7, "message": {"text": "pending", "from": {"id": 42}, "chat": {"id": 42}}},
         {"update_id": 8, "edited_message": {"text": "ignored"}}]
     http.calls.clear()
     assert bot.poll_once() == 3 and bot._offset == 9
