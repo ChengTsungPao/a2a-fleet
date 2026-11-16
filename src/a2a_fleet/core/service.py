@@ -13,11 +13,11 @@ import queue
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .. import __version__
 from ..agents import load_adapters
-from ..auth import Principal
+from ..auth import Principal, originator
 from ..bots import build_bots, start_polling
 from ..config import Config
 from ..models import TERMINAL, Approval, ApprovalDecision, DelegationPacket, LogChunk, Task, TaskStatus
@@ -43,11 +43,6 @@ class NotFound(Exception):
 
 class Conflict(Exception):
     pass
-
-
-def originator(name: str) -> str:
-    """Who a request really came from: the last hop of "node>...>originator"."""
-    return name.rsplit(">", 1)[-1]
 
 
 def whole_characters(data: bytes, at_start_of_file: bool, at_end_of_file: bool) -> tuple[int, bytes]:
@@ -89,6 +84,10 @@ class FleetService:
         self.bots = build_bots(self)  # chat platforms that notify and take approvals
         self.notify = NotificationHub(cfg, self.bots)
         self.adapters = load_adapters(cfg.agents)
+        # Extra conditions a request must meet, added by optional features. Each is
+        # called with (packet, caller) and refuses by raising PolicyError. Core knows
+        # nothing about what they check.
+        self.admission_checks: list[Callable[[DelegationPacket, Principal], None]] = []
         self._queue: queue.Queue[str | None] = queue.Queue()
         self._lock = threading.RLock()
         self._cancel: dict[str, threading.Event] = {}
@@ -138,6 +137,8 @@ class FleetService:
         try:
             workdir = self.policy.resolve_workdir(packet)
             self.memory.validate(packet.memory_ref)  # a typo is a 422 now, not a failed task later
+            for check in self.admission_checks:  # optional features (quotas, ...) may refuse here
+                check(packet, caller)
         except (PolicyError, MemoryError_) as e:
             self.store.audit(caller.name, "task.refused", agent=packet.agent,
                              workdir=packet.workdir, reason=str(e))
