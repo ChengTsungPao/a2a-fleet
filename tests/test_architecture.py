@@ -15,7 +15,7 @@ FLEET = SRC / "a2a_fleet"
 # component -> components it may import from (besides itself and third-party code)
 ALLOWED = {
     "models": set(),
-    "config": {"state", "pc_remote"},          # state: loads managed.toml; pc_remote: its settings block
+    "config": {"state"},                       # state: loads managed.toml
     "state": {"config"},
     "auth": {"config"},
     "agents": {"config", "models"},
@@ -26,6 +26,7 @@ ALLOWED = {
     "bots": {"core", "auth", "config", "models"},          # chat platforms: they drive core, the app attaches them
     "pool": {"core", "auth", "config", "models"},          # optional: quotas for a shared node
     "entry": {"conversations", "net", "core", "auth", "config", "models"},
+    # app is the only part that may know pc_remote: it mounts it when it is installed
     "app": {"entry", "conversations", "net", "core", "bots", "pool", "plugins", "auth", "config", "pc_remote"},
     "cli": {"app", "entry", "net", "core", "auth", "config", "state"},  # the program's main: assembles everything
 }

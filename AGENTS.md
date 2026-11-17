@@ -47,7 +47,7 @@ tests/  deploy/  docs/img/  install.ps1  install.sh
 4. **Prompt 與使用者文字只走 stdin，不上命令列**。命令列只放固定旗標。
 5. **前端絕不用 `innerHTML` 放遠端文字**。任務 log 與 agent 訊息是不可信輸入。
 6. **審批不開放給 agent**。MCP 不提供審批工具；審批只來自 UI、CLI、REST、聊天機器人。
-7. **不需要 token 的端點只有**：`/healthz`、`/pair/hello`、`/pair/claim`、`/bots/<name>/webhook`。新增這類端點前先想清楚它用什麼當憑證。
+7. **不需要 token 的端點只有**：`/healthz`、`/pair/hello`、`/pair/claim`、`/bots/<name>/webhook`，以及 `/remote/host.json`（遙控頁面自己的設定：token 存放的鍵名與回首頁的連結，不含任何資料）。新增這類端點前先想清楚它用什麼當憑證。
 8. **Token 只存雜湊**；密鑰放環境變數或 `managed.toml`，不寫進 `fleet.toml`、不進 git。
 9. **會改變狀態的操作都要寫稽核**（`store.audit`），而且稽核只增不改。
 10. **服務預設不綁 `0.0.0.0`**。

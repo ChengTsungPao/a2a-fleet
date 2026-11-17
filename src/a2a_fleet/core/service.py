@@ -23,7 +23,7 @@ from .memory import MemoryError_, MemoryResolver
 from .notify import NotificationHub
 from .policy import PolicyEngine, PolicyError
 from .process import CANCELLED, TIMED_OUT, run_process
-from .store import Store
+from .store import open_store
 
 log = logging.getLogger("a2a_fleet.core.service")
 
@@ -74,7 +74,7 @@ class FleetService:
         self.cfg = cfg
         self.log_dir = Path(cfg.data_dir) / "logs"
         self.log_dir.mkdir(parents=True, exist_ok=True)
-        self.store = Store(Path(cfg.data_dir) / "fleet.db")
+        self.store = open_store(cfg)
         self.policy = PolicyEngine(cfg)
         self.memory = MemoryResolver(cfg.memory)
         self.notify = NotificationHub(cfg)
@@ -241,6 +241,10 @@ class FleetService:
                         eof=task.status in TERMINAL and nxt >= size,
                         text=data.decode("utf-8", errors="replace"))
 
+    # The pc_remote features this node serves. Set by whoever mounts pc_remote
+    # (app.py); core itself knows nothing about that package.
+    remote_features: list[str] = []
+
     def node_info(self) -> dict[str, Any]:
         counts = self.store.count_by_status()
         return {
@@ -248,7 +252,7 @@ class FleetService:
             "kind": self.cfg.node_kind, "url": self.cfg.public_url,
             "labels": sorted({*self.cfg.labels, platform.system().lower(), self.cfg.node_kind}),
             "cloud": self.cfg.cloud.model_dump() if self.cfg.cloud else None,
-            "remote": list(self.cfg.remote.features) if self.cfg.remote.enabled else [],
+            "remote": self.remote_features,
             "platform": platform.system(), "hostname": platform.node(),
             "max_concurrent_tasks": self.cfg.max_concurrent_tasks,
             "running": counts.get("running", 0), "queued": counts.get("queued", 0),
@@ -308,6 +312,7 @@ class FleetService:
                 outcome = TaskStatus.SUCCEEDED if result.ok else TaskStatus.FAILED
                 task.summary = result.summary[: self.cfg.summary_max_chars]
                 task.session_id = result.session_id
+                task.cost_usd = result.cost_usd
                 task.meta.update(result.meta)
                 if not result.ok:
                     task.error = f"agent exited with code {task.exit_code}"

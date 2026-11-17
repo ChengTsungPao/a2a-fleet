@@ -46,6 +46,7 @@ def test_claude_adapter(tmp_path):
                 '{"type":"result","result":"all done","session_id":"s-9","total_cost_usd":0.12,"num_turns":2}')
     r = adapter.parse(out, err, 0)
     assert (r.ok, r.summary, r.session_id) == (True, "all done", "s-9") and r.meta == {"total_cost_usd": 0.12, "num_turns": 2}
+    assert r.cost_usd == 0.12
     write(out, '{"type":"result","result":"it broke","is_error":true,"session_id":"s-9"}')
     assert not adapter.parse(out, err, 0).ok
     write(out, '{"type":"system","session_id":"s-9"}')
@@ -67,6 +68,7 @@ def test_codex_adapter(tmp_path):
                 '{"type":"item.completed","item":{"type":"agent_message","text":"final answer"}}')
     r = adapter.parse(out, err, 0)
     assert (r.ok, r.summary, r.session_id) == (True, "final answer", "t-9")
+    assert r.cost_usd is None  # codex reports no price
     write(out, '{"type":"thread.started","thread_id":"t-9"}', '{"type":"turn.failed","error":{"message":"quota"}}')
     failed = adapter.parse(out, err, 1)
     assert not failed.ok and "quota" in failed.summary
@@ -302,7 +304,7 @@ def test_principal_scopes():
     assert "approve" not in Principal("o", "operator").scopes and "control" in Principal("o", "operator").scopes
     with pytest.raises(PermissionError, match="lacks scope 'approve'"):
         Principal("o", "operator").require("approve")
-    assert Config.model_validate({"node_name": "n"}).remote.features == ["status"]  # safe defaults
+    assert Config.model_validate({"node_name": "n"}).remote == {}  # plain data; pc_remote supplies the safe defaults
     assert NotifierConfig(kind="webhook").events == ["task.finished", "approval.requested"]
 
 

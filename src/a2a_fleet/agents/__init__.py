@@ -30,6 +30,9 @@ class AgentResult:
     summary: str
     session_id: str | None = None
     meta: dict[str, Any] = field(default_factory=dict)
+    # Model cost of this run in USD, taken from the agent's own output. None when
+    # the agent does not report one; such tasks are metered by time only.
+    cost_usd: float | None = None
 
 
 class AgentAdapter:
