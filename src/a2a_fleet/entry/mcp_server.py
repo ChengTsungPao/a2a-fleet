@@ -18,7 +18,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from ..auth import caller
 from ..conversations import ConversationManager, ConversationSpec
 from ..core.errors import FleetError
-from ..models import DelegationPacket, Task
+from ..models import DelegationPacket
 from ..net.fleet import Fleet
 
 INSTRUCTIONS = """\
@@ -35,10 +35,6 @@ For a discussion between several other agents (for example Claude on one machine
 another), use start_conversation, then get_conversation with `since_seq` to read new messages."""
 
 MAX_WAIT_S = 50  # stay under common MCP client tool timeouts
-
-
-def _brief(task: dict[str, Any]) -> dict[str, Any]:
-    return Task.model_validate(task).brief()
 
 
 def build_mcp(fleet: Fleet, conversations: ConversationManager) -> MCPServer:
@@ -91,14 +87,14 @@ def build_mcp(fleet: Fleet, conversations: ConversationManager) -> MCPServer:
             target_node=target_node, agent=agent, instruction=instruction, workdir=workdir,
             memory_ref=memory_ref or [], resume_session=resume_session, callback=callback or [],
             timeout_s=timeout_s, idempotency_key=idempotency_key, requires=requires or [])
-        return _brief(await fleet.submit(packet, caller()))
+        return (await fleet.submit(packet, caller())).brief()
 
     @tool
     async def get_status(task_id: str, node: str | None = None) -> dict[str, Any]:
         """Current status of a task; includes summary and session_id once finished."""
         p = caller()
         p.require("read")
-        return _brief(await fleet.get(task_id, node, p))
+        return (await fleet.get(task_id, node, p)).brief()
 
     @tool
     async def wait_task(task_id: str, node: str | None = None, timeout_s: int = 45) -> dict[str, Any]:
@@ -108,7 +104,7 @@ def build_mcp(fleet: Fleet, conversations: ConversationManager) -> MCPServer:
         """
         p = caller()
         p.require("read")
-        return _brief(await fleet.wait(task_id, node, p, min(max(timeout_s, 1), MAX_WAIT_S)))
+        return (await fleet.wait(task_id, node, p, min(max(timeout_s, 1), MAX_WAIT_S))).brief()
 
     @tool
     async def get_log(task_id: str, node: str | None = None, offset: int = -4000,
@@ -119,12 +115,12 @@ def build_mcp(fleet: Fleet, conversations: ConversationManager) -> MCPServer:
         """
         p = caller()
         p.require("read")
-        return await fleet.log(task_id, node, p, offset, min(limit, 50_000), stream)
+        return (await fleet.log(task_id, node, p, offset, min(limit, 50_000), stream)).model_dump()
 
     @tool
     async def cancel_task(task_id: str, node: str | None = None) -> dict[str, Any]:
         """Cancel a queued or running task (kills the remote agent's process tree)."""
-        return _brief(await fleet.cancel(task_id, node, caller()))
+        return (await fleet.cancel(task_id, node, caller())).brief()
 
     @tool
     async def list_tasks(node: str | None = None, status: list[str] | None = None,
@@ -132,7 +128,7 @@ def build_mcp(fleet: Fleet, conversations: ConversationManager) -> MCPServer:
         """Recent tasks on a node, newest first. Filter with status names such as "running"."""
         p = caller()
         p.require("read")
-        return [_brief(t) for t in await fleet.list(node, p, status, min(limit, 100))]
+        return [t.brief() for t in await fleet.list(node, p, status, min(limit, 100))]
 
     @tool
     async def ask_agent(message: str, node: str | None = None, agent: str = "claude",
