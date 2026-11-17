@@ -737,7 +737,9 @@ CI（`.github/workflows/ci.yml`）在 Linux、Windows、macOS 上跑 lint 與全
 | `test_handoff.py` | 雲 → 地 → 雲的交接；地端離線時等待、回來後接續、逾時放棄 |
 | `test_architecture.py` | 讀每個 import，檢查分層方向；`pc_remote` 不依賴 fleet，fleet 只有 `app.py` 認得 `pc_remote` |
 | `test_map.py` | 節點回報自己的連線（地圖的資料來源）；記憶來源預設關閉、可關 |
-| `test_pool.py` | 配額：沒設定就不載入、超過即拒絕、同一個人不論經哪台只算一次 |
+| `test_pool.py` | 配額：沒設定就不載入、超過即拒絕（`429`）、同一個人不論經哪台只算一次 |
+| `test_errors.py` | 每種錯誤經真實的 app 回自己的狀態碼（404、409、422、429、503、403）；意外的 `ValueError` 是 `500`；MCP 把原因交給 agent |
+| `test_scope_checks.py` | 不經 REST 或 MCP，直接呼叫對話與配對的方法，缺 scope 就被拒絕 |
 | `test_distribution.py` | `fleet up`、執行檔的路徑、安裝程式與發佈流程的檔名一致 |
 | `test_web_assets.py` | 前端每個 script 的語法、路由完整性 |
 
