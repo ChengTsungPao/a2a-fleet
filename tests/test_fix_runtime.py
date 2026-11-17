@@ -50,7 +50,7 @@ def run_conv(tmp_path, scenario, **cfg):
 
 
 def first_task(m, conv_id):
-    cur = m.get(conv_id).current
+    cur = m.get(conv_id, OP).current
     return cur and cur.get("task_id") and cur.get("state") == "running" and cur
 
 
@@ -94,7 +94,7 @@ def test_a_stop_during_a_task_poll_is_kept_and_the_agent_cancelled(tmp_path):
         release.set()
         task_id = m.store.list_tasks(None, limit=1)[0].id
         await until(lambda: app.service.get(task_id).status is TaskStatus.CANCELLED)
-        return m.get(c.id)
+        return m.get(c.id, OP)
 
     c = run_conv(tmp_path, scenario)
     assert c.status == "stopped" and c.current is None
@@ -110,7 +110,7 @@ def test_reopening_a_stopped_conversation_runs_the_turn_again(tmp_path):
         await until(lambda: app.service.get(first).status is TaskStatus.CANCELLED)
         m.post(c.id, "carry on", OP, more_turns=1)
         return await until(lambda: (lambda x: x.status != "running" or (
-            x.current and x.current.get("task_id") not in (None, first)) and x)(m.get(c.id)))
+            x.current and x.current.get("task_id") not in (None, first)) and x)(m.get(c.id, OP)))
 
     c = run_conv(tmp_path, scenario)
     assert c.status == "running", c.reason
@@ -136,13 +136,13 @@ def test_auto_node_is_chosen_once_and_survives_a_restart(tmp_path):
         c = m.start(ConversationSpec(topic="t", max_turns=2, participants=[
             {"name": "a", "agent": "sleep", "node": "auto"}, {"name": "b", "agent": "sleep"}]), OP)
         cur = await until(lambda: first_task(m, c.id))
-        assert m.get(c.id).participants[0].node == "test-node"
+        assert m.get(c.id, OP).participants[0].node == "test-node"
         await m.aclose()  # the hosting node goes down mid-turn ...
         await asyncio.sleep(0.05)
         m.resume_all()  # ... and picks the conversation up again
         await until(lambda: len(targets) == 2)
         await asyncio.sleep(0.1)
-        return cur, m.get(c.id), placed, targets
+        return cur, m.get(c.id, OP), placed, targets
 
     cur, c, placed, targets = run_conv(tmp_path, scenario)
     assert placed == [1] and targets == ["test-node", "test-node"]
@@ -165,10 +165,10 @@ def test_failing_after_waiting_for_a_node_keeps_posted_messages(tmp_path):
         fleet.submit = submit
         c = m.start(ConversationSpec(topic="t", max_turns=2, participants=[
             {"name": "a", "agent": "talker", "node": "far"}, {"name": "b", "agent": "talker"}]), OP)
-        await until(lambda: (m.get(c.id).current or {}).get("state") == "waiting_for_node")
+        await until(lambda: (m.get(c.id, OP).current or {}).get("state") == "waiting_for_node")
         m.post(c.id, "are you there?", OP)
         posted.set()
-        return await until(lambda: (lambda x: x.status != "running" and x)(m.get(c.id)))
+        return await until(lambda: (lambda x: x.status != "running" and x)(m.get(c.id, OP)))
 
     c = run_conv(tmp_path, scenario)
     assert c.status == "failed" and "token refused" in c.reason
@@ -185,7 +185,7 @@ def test_a_task_that_cannot_be_read_any_more_fails_the_conversation(tmp_path):
 
         fleet.get = gone
         c = m.start(ConversationSpec(topic="t", max_turns=2, participants=SLEEPERS), OP)
-        return await until(lambda: (lambda x: x.status != "running" and x)(m.get(c.id)))
+        return await until(lambda: (lambda x: x.status != "running" and x)(m.get(c.id, OP)))
 
     c = run_conv(tmp_path, scenario)
     assert c.status == "failed" and "rebuilt" in c.reason
@@ -205,7 +205,7 @@ def test_a_5xx_while_following_a_task_is_retried(tmp_path):
         fleet.get = flaky
         c = m.start(ConversationSpec(topic="t", max_turns=2, participants=[
             {"name": "a", "agent": "talker"}, {"name": "b", "agent": "talker"}]), OP)
-        return await until(lambda: (lambda x: x.status != "running" and x)(m.get(c.id)))
+        return await until(lambda: (lambda x: x.status != "running" and x)(m.get(c.id, OP)))
 
     assert run_conv(tmp_path, scenario).status == "completed"
 
@@ -219,13 +219,13 @@ def test_only_the_requester_or_an_admin_can_post(tmp_path):
         with pytest.raises(PermissionError):
             m.post(room.id, "do something else", other, more_turns=5)
         line = m.ask(OP, "hello", agent="talker")
-        await until(lambda: m.get(line.id).status != "running")
+        await until(lambda: m.get(line.id, OP).status != "running")
         with pytest.raises(PermissionError):
             m.ask(other, "and now me", agent="talker", thread_id=line.id)
         m.post(line.id, "forwarded by my hub", Principal("hub>desktop", "operator"))  # same originator
         m.post(room.id, "admin may", ADMIN)
         m.post(line.id, "admin may", ADMIN)
-        return m.get(room.id), m.get(line.id)
+        return m.get(room.id, OP), m.get(line.id, OP)
 
     room, line = run_conv(tmp_path, scenario)
     assert [x.text for x in room.messages] == ["admin may"]

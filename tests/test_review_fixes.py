@@ -160,7 +160,7 @@ def test_a_message_posted_while_a_turn_is_being_submitted_is_kept(tmp_path):
             await asyncio.sleep(0.1)  # the first turn is now inside slow_submit
             manager.post(conv.id, "please also check the tests", who, more_turns=3)
             for _ in range(400):
-                done = manager.get(conv.id)
+                done = manager.get(conv.id, who)
                 if done.status != "running":
                     break
                 await asyncio.sleep(0.02)

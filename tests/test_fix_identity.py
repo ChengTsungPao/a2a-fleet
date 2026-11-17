@@ -195,7 +195,7 @@ def test_wrong_guesses_lock_only_their_source(node):
     for _ in range(pairing_mod.MAX_ATTEMPTS):
         with pytest.raises(PairingError, match="wrong"):
             pm.claim(body(wrong), "10.0.0.66")
-    assert pm.status()["open"] is True  # one noisy host does not close pairing for everyone
+    assert pm.status(Principal("admin", "admin"))["open"] is True  # one noisy host does not close pairing for everyone
     with pytest.raises(PairingError):
         pm.claim(body(code), "10.0.0.66")  # that host is locked out, even with the right code
     assert pm.claim(body(code), "10.0.0.2")["node"] == "test-node"
@@ -205,7 +205,7 @@ def test_wrong_guesses_lock_only_their_source(node):
     for _ in range(pairing_mod.MAX_TOTAL_ATTEMPTS):
         with pytest.raises(PairingError):
             pm.claim(body(wrong), next(hosts))
-    assert pm.status()["open"] is False
+    assert pm.status(Principal("admin", "admin"))["open"] is False
 
 
 # ---------- 6. the on-behalf-of name ----------
