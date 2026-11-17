@@ -33,6 +33,7 @@ from .. import __version__, state
 from ..auth import Authenticator, Principal, hash_token, new_token
 from ..config import Config, PeerConfig, Role, TokenConfig
 from ..core.errors import Conflict, FleetError, Refused
+from . import discovery
 from .fleet import Fleet
 
 CODE_TTL_S = 600
@@ -91,7 +92,8 @@ class PairingManager:
         self.store.audit(caller.name, "pair.opened", None, role=role)
         return {"code": f"{digits[:3]}-{digits[3:]}", "expires_at": self._window.expires_at, "role": role}
 
-    def status(self) -> dict[str, Any]:
+    def status(self, caller: Principal) -> dict[str, Any]:
+        caller.require("admin")
         w = self._open_window()
         return {"open": w is not None, "expires_at": w.expires_at if w else None, "last_paired": self.last_paired}
 
@@ -121,6 +123,16 @@ class PairingManager:
         self.store.audit("system", "pair.accepted", None, peer=body.node, url=f"http://{client_host}:{body.port}",
                          role=w.role)
         return {"node": self.cfg.node_name, "token": token, "role": w.role}
+
+    async def discover(self, caller: Principal, subnets: list[str] | None = None,
+                       ports: list[int] | None = None) -> dict[str, Any]:
+        """Fleet nodes on this machine's ZeroTier subnet (or the given subnets), marked self / paired."""
+        caller.require("admin")
+        found = await discovery.scan(subnets, ports or [self.cfg.port])
+        known = {p.name for p in self.fleet.cfg.peers}
+        return {"networks": [{"interface": n.interface, "address": n.address, "subnet": str(n.network)}
+                             for n in discovery.overlay_networks()],
+                "nodes": [{**f, "self": f["node"] == self.cfg.node_name, "paired": f["node"] in known} for f in found]}
 
     # ---- side B: join a machine that showed a code ----
     async def join(self, caller: Principal, url: str, code: str, role: Role = "operator") -> dict[str, Any]:

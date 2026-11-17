@@ -28,7 +28,7 @@ def build_router(fleet: Fleet, conversation_manager: ConversationManager, pairin
     r = APIRouter(prefix="/api/v1")
     tasks.routes(r, fleet)
     conversations.routes(r, conversation_manager)
-    pairing.routes(r, fleet, pairing_manager)
+    pairing.routes(r, pairing_manager)
     link.routes(r, fleet)
     return r
 

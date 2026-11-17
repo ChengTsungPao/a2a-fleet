@@ -8,8 +8,6 @@ from pydantic import BaseModel, Field
 
 from ...auth import caller
 from ...config import Role
-from ...net import discovery
-from ...net.fleet import Fleet
 from ...net.pairing import PairingManager
 
 
@@ -28,7 +26,7 @@ class TokenBody(BaseModel):
     role: Role = "operator"
 
 
-def routes(r: APIRouter, fleet: Fleet, pairing: PairingManager) -> None:
+def routes(r: APIRouter, pairing: PairingManager) -> None:
     @r.post("/pair/open")
     async def pair_open(body: PairOpenBody | None = None) -> dict[str, Any]:
         """Show a one-time code that another machine can use to pair with this one."""
@@ -36,8 +34,7 @@ def routes(r: APIRouter, fleet: Fleet, pairing: PairingManager) -> None:
 
     @r.get("/pair/status")
     async def pair_status() -> dict[str, Any]:
-        caller().require("admin")
-        return pairing.status()
+        return pairing.status(caller())
 
     @r.post("/pair/join")
     async def pair_join(body: PairJoinBody) -> dict[str, Any]:
@@ -57,9 +54,4 @@ def routes(r: APIRouter, fleet: Fleet, pairing: PairingManager) -> None:
     @r.get("/discover")
     async def discover(subnet: list[str] | None = Query(None), port: list[int] | None = Query(None)) -> dict[str, Any]:
         """Look for fleet nodes on this machine's ZeroTier subnet (or the given subnets)."""
-        caller().require("admin")
-        found = await discovery.scan(subnet, port or [fleet.cfg.port])
-        known = {p.name for p in fleet.cfg.peers}
-        return {"networks": [{"interface": n.interface, "address": n.address, "subnet": str(n.network)}
-                             for n in discovery.overlay_networks()],
-                "nodes": [{**f, "self": f["node"] == fleet.cfg.node_name, "paired": f["node"] in known} for f in found]}
+        return await pairing.discover(caller(), subnet, port)

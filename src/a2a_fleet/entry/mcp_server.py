@@ -54,9 +54,7 @@ def build_mcp(fleet: Fleet, conversations: ConversationManager) -> MCPServer:
     @tool
     async def list_nodes() -> list[dict[str, Any]]:
         """List the machines in the fleet, whether each is online, and the agents each can run."""
-        p = caller()
-        p.require("read")
-        return await fleet.nodes(p)
+        return await fleet.nodes(caller())
 
     @tool
     async def start_task(
@@ -92,9 +90,7 @@ def build_mcp(fleet: Fleet, conversations: ConversationManager) -> MCPServer:
     @tool
     async def get_status(task_id: str, node: str | None = None) -> dict[str, Any]:
         """Current status of a task; includes summary and session_id once finished."""
-        p = caller()
-        p.require("read")
-        return (await fleet.get(task_id, node, p)).brief()
+        return (await fleet.get(task_id, node, caller())).brief()
 
     @tool
     async def wait_task(task_id: str, node: str | None = None, timeout_s: int = 45) -> dict[str, Any]:
@@ -102,9 +98,7 @@ def build_mcp(fleet: Fleet, conversations: ConversationManager) -> MCPServer:
 
         If the status is still queued/running/pending_approval, call again.
         """
-        p = caller()
-        p.require("read")
-        return (await fleet.wait(task_id, node, p, min(max(timeout_s, 1), MAX_WAIT_S))).brief()
+        return (await fleet.wait(task_id, node, caller(), min(max(timeout_s, 1), MAX_WAIT_S))).brief()
 
     @tool
     async def get_log(task_id: str, node: str | None = None, offset: int = -4000,
@@ -113,9 +107,7 @@ def build_mcp(fleet: Fleet, conversations: ConversationManager) -> MCPServer:
 
         Pass the returned next_offset as offset to continue. stream is "stdout" or "stderr".
         """
-        p = caller()
-        p.require("read")
-        return (await fleet.log(task_id, node, p, offset, min(limit, 50_000), stream)).model_dump()
+        return (await fleet.log(task_id, node, caller(), offset, min(limit, 50_000), stream)).model_dump()
 
     @tool
     async def cancel_task(task_id: str, node: str | None = None) -> dict[str, Any]:
@@ -126,9 +118,7 @@ def build_mcp(fleet: Fleet, conversations: ConversationManager) -> MCPServer:
     async def list_tasks(node: str | None = None, status: list[str] | None = None,
                          limit: int = 20) -> list[dict[str, Any]]:
         """Recent tasks on a node, newest first. Filter with status names such as "running"."""
-        p = caller()
-        p.require("read")
-        return [t.brief() for t in await fleet.list(node, p, status, min(limit, 100))]
+        return [t.brief() for t in await fleet.list(node, caller(), status, min(limit, 100))]
 
     @tool
     async def ask_agent(message: str, node: str | None = None, agent: str = "claude",
@@ -145,22 +135,21 @@ def build_mcp(fleet: Fleet, conversations: ConversationManager) -> MCPServer:
 
         Returns status "replied" with `reply`, or "working" / "needs_approval": then call get_reply.
         """
-        conv = conversations.ask(caller(), message, node, agent, thread_id, workdir, speaker="agent")
-        return await conversations.wait_reply(conv.id, min(max(wait_s, 0), MAX_WAIT_S))
+        p = caller()
+        conv = conversations.ask(p, message, node, agent, thread_id, workdir, speaker="agent")
+        return await conversations.wait_reply(conv.id, p, min(max(wait_s, 0), MAX_WAIT_S))
 
     @tool
     async def get_reply(thread_id: str, wait_s: int = 45) -> dict[str, Any]:
         """Wait up to wait_s (max 50) for the answer to the last ask_agent on this thread."""
-        caller().require("read")
-        return await conversations.wait_reply(thread_id, min(max(wait_s, 0), MAX_WAIT_S))
+        return await conversations.wait_reply(thread_id, caller(), min(max(wait_s, 0), MAX_WAIT_S))
 
     @tool
     async def list_conversations(limit: int = 20) -> list[dict[str, Any]]:
         """Recent rooms and direct lines hosted on this node, newest first, without their messages."""
-        caller().require("read")
         return [{"conversation_id": c.id, "kind": c.kind, "status": c.status, "topic": c.topic[:200],
                  "participants": [f"{p.name}={p.agent}@{p.node or c.host_node}" for p in c.participants],
-                 "messages": len(c.messages)} for c in conversations.list(None, min(limit, 100))]
+                 "messages": len(c.messages)} for c in conversations.list(caller(), None, min(limit, 100))]
 
     @tool
     async def start_conversation(topic: str, participants: list[dict[str, Any]], max_turns: int = 6) -> dict[str, Any]:
@@ -177,8 +166,7 @@ def build_mcp(fleet: Fleet, conversations: ConversationManager) -> MCPServer:
     @tool
     async def get_conversation(conversation_id: str, since_seq: int = 0) -> dict[str, Any]:
         """Status of a conversation and its messages with seq greater than since_seq."""
-        caller().require("read")
-        return conversations.get(conversation_id).brief(since_seq)
+        return conversations.get(conversation_id, caller()).brief(since_seq)
 
     @tool
     async def post_message(conversation_id: str, text: str, more_turns: int = 0) -> dict[str, Any]:

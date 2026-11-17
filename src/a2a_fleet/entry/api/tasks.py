@@ -24,14 +24,11 @@ def routes(r: APIRouter, fleet: Fleet) -> None:
 
     @r.get("/node")
     async def node() -> dict[str, Any]:
-        caller().require("read")
-        return fleet.node_info()
+        return fleet.node_info(caller())
 
     @r.get("/nodes")
     async def nodes() -> list[dict[str, Any]]:
-        p = caller()
-        p.require("read")
-        return await fleet.nodes(p)
+        return await fleet.nodes(caller())
 
     @r.post("/tasks", status_code=201)
     async def start_task(packet: DelegationPacket) -> Task:
@@ -40,22 +37,16 @@ def routes(r: APIRouter, fleet: Fleet) -> None:
     @r.get("/tasks")
     async def list_tasks(node: str | None = None, status: list[str] | None = Query(None),
                          limit: int = 50, before: float | None = None) -> list[Task]:
-        p = caller()
-        p.require("read")
-        return await fleet.list(node, p, status, limit, before)
+        return await fleet.list(node, caller(), status, limit, before)
 
     @r.get("/tasks/{task_id}")
     async def get_task(task_id: str, node: str | None = None) -> Task:
-        p = caller()
-        p.require("read")
-        return await fleet.get(task_id, node, p)
+        return await fleet.get(task_id, node, caller())
 
     @r.get("/tasks/{task_id}/log")
     async def get_log(task_id: str, node: str | None = None, offset: int = 0, limit: int = 65536,
                       stream: str = "stdout") -> LogChunk:
-        p = caller()
-        p.require("read")
-        return await fleet.log(task_id, node, p, offset, limit, stream)
+        return await fleet.log(task_id, node, caller(), offset, limit, stream)
 
     @r.post("/tasks/{task_id}/cancel")
     async def cancel(task_id: str, node: str | None = None) -> Task:
@@ -75,19 +66,13 @@ def routes(r: APIRouter, fleet: Fleet) -> None:
     @r.get("/usage")
     async def usage(node: str | None = None, days: float = 7) -> list[dict[str, Any]]:
         """Metering per caller and agent: task count, run time, model cost."""
-        p = caller()
-        p.require("read")
-        return await fleet.usage(node, p, min(max(days, 0.01), 365))
+        return await fleet.usage(node, caller(), min(max(days, 0.01), 365))
 
     @r.get("/audit")
     async def audit(node: str | None = None, limit: int = 100, before_seq: int | None = None,
                     task_id: str | None = None) -> list[AuditEvent]:
-        p = caller()
-        p.require("read")
-        return await fleet.audit(node, p, limit, before_seq, task_id)
+        return await fleet.audit(node, caller(), limit, before_seq, task_id)
 
     @r.get("/audit/verify")
     async def audit_verify(node: str | None = None) -> dict[str, Any]:
-        p = caller()
-        p.require("read")
-        return await fleet.verify_audit(node, p)
+        return await fleet.verify_audit(node, caller())

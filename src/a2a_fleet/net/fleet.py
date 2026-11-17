@@ -94,10 +94,11 @@ class Fleet:
                 return {"name": name, "online": False, "error": str(e)}
 
         peers = await asyncio.gather(*(probe(p.name) for p in self.cfg.peers))
-        return [{**self.node_info(), "self": True}, *peers]
+        return [{**self.node_info(caller), "self": True}, *peers]
 
-    def node_info(self) -> dict[str, Any]:
+    def node_info(self, caller: Principal) -> dict[str, Any]:
         """The local node's description plus its connections, which only this layer knows."""
+        caller.require("read")
         uplinks = {u.name for u in self.cfg.uplinks}
         links = [{"to": p.name, "transport": p.transport, "uplink": p.name in uplinks} for p in self.cfg.peers]
         return {**self.local.node_info(), "links": links}

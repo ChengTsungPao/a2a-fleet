@@ -45,7 +45,7 @@ def run_handoff(tmp_path, offline_attempts, node_wait_s=3600):
         try:
             conv = manager.start(SPEC, Principal("desktop", "operator"))
             for _ in range(600):
-                now = manager.get(conv.id)
+                now = manager.get(conv.id, Principal("desktop", "operator"))
                 if now.current and now.current.get("state") not in seen_states:
                     seen_states.append(now.current.get("state"))
                 if now.status != "running":

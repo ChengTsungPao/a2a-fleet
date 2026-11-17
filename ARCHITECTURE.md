@@ -178,7 +178,7 @@ flowchart TB
 
 三個貫穿全體的設計決定：
 
-1. **入口不含邏輯**。MCP、REST、CLI、UI 都只是轉接，所以新增入口（原生 App、語音）不用動核心。
+1. **入口不含邏輯**。MCP、REST、CLI、UI 都只是轉接，所以新增入口（原生 App、語音）不用動核心。權限也不在入口檢查：`Fleet`、`ConversationManager`、`PairingManager` 的每個方法都拿呼叫者並自己檢查 scope（`tests/test_scope_checks.py` 不經入口直接驗證），所以新的入口忘不掉。
 2. **對話建立在任務之上**。Rooms 和 direct line 的每一輪都是一個任務，治理只需要做一次。聊天機器人派的工作也是任務。
 3. **節點都是同一份程式**，而且**設定檔歸使用者、狀態檔歸程式**：`fleet.toml` 永遠不會被程式改寫，配對學到的東西寫在旁邊的 `managed.toml`。
 
@@ -431,7 +431,7 @@ stateDiagram-v2
 
 ### 4.5 REST API（`/api/v1`）
 
-所有 `/api/v1` 端點都需要 `Authorization: Bearer <token>`。任務、用量、稽核端點接受 `?node=`；對話與配對只作用在收到請求的節點。
+所有 `/api/v1` 端點都需要 `Authorization: Bearer <token>`。下表的 scope 由路由背後的 `Fleet`、`ConversationManager`、`PairingManager` 檢查，不是路由本身。任務、用量、稽核端點接受 `?node=`；對話與配對只作用在收到請求的節點。
 
 | 方法與路徑 | Scope | 說明 |
 |---|---|---|
