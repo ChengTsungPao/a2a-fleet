@@ -31,6 +31,7 @@ from .model import (
     ROOM,
     Conversation,
     ConversationSpec,
+    ConversationStatus,
     Message,
     Participant,
     ParticipantSpec,
@@ -40,5 +41,6 @@ from .turns import STRATEGIES, build_prompt, register_strategy
 
 __all__ = [
     "ACTIVE", "DIRECT", "ROOM", "STRATEGIES", "Conversation", "ConversationManager", "ConversationSpec",
+    "ConversationStatus",
     "Message", "Participant", "ParticipantSpec", "build_prompt", "is_outside", "register_strategy",
 ]

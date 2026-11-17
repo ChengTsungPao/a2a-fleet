@@ -18,6 +18,7 @@ from .model import (
     OUTSIDE_SPEAKERS,
     Conversation,
     ConversationSpec,
+    ConversationStatus,
     Message,
     Participant,
     is_outside,
@@ -90,7 +91,7 @@ class ConversationManager:
                 # A stopped or failed conversation may have a turn task that ended unfinished
                 # (cancelled, failed); a new attempt number gives the retried turn a new
                 # idempotency key instead of finding that task again.
-                conv.attempt += conv.status != "completed"
+                conv.attempt += conv.status != ConversationStatus.COMPLETED
                 conv.status, conv.reason, conv.finished_at = ACTIVE, None, None
         self._save(conv)
         self.store.audit(caller.name, "conversation.message", None, conversation=conv.id, more_turns=more_turns)
@@ -114,7 +115,7 @@ class ConversationManager:
                 raise Conflict("the previous message is still being answered; collect the reply first")
         else:
             conv = Conversation(
-                host_node=self.fleet.cfg.node_name, kind=DIRECT, status="completed",
+                host_node=self.fleet.cfg.node_name, kind=DIRECT, status=ConversationStatus.COMPLETED,
                 reason="waiting for a message", topic=f"Direct line to {agent} on {node or self.fleet.cfg.node_name}",
                 participants=[Participant(name=agent, node=node, agent=agent, workdir=workdir)],
                 max_turns=0, strategy="round_robin", stop_token="",
@@ -143,7 +144,7 @@ class ConversationManager:
             state = (conv.current or {}).get("state")
             out["status"] = "needs_approval" if state == "pending_approval" else "working"
             out["detail"] = conv.current
-        elif last is not None and not is_outside(last.author) and conv.status == "completed":
+        elif last is not None and not is_outside(last.author) and conv.status == ConversationStatus.COMPLETED:
             out.update(status="replied", reply=last.text, task_id=last.task_id)
         else:
             out.update(status="failed", detail=conv.reason)
@@ -162,7 +163,7 @@ class ConversationManager:
             raise PermissionError("only the requester or an admin can stop this conversation")
         if conv.status != ACTIVE:
             raise Conflict(f"conversation is already '{conv.status}'")
-        self._end(conv, "stopped", f"stopped by {caller.name}")
+        self._end(conv, ConversationStatus.STOPPED, f"stopped by {caller.name}")
         return conv
 
     def resume_all(self) -> None:
@@ -187,7 +188,7 @@ class ConversationManager:
 
         task.add_done_callback(forget)
 
-    def _end(self, conv: Conversation, status: str, reason: str) -> None:
+    def _end(self, conv: Conversation, status: ConversationStatus, reason: str) -> None:
         conv.status, conv.reason, conv.finished_at, conv.current = status, reason, time.time(), None
         self._save(conv)
         self.store.audit("system", "conversation.finished", None, conversation=conv.id,
@@ -200,13 +201,13 @@ class ConversationManager:
                 if conv.status != ACTIVE:
                     return
                 if conv.turn >= conv.max_turns:
-                    return self._end(conv, "completed", "reached the turn limit")
+                    return self._end(conv, ConversationStatus.COMPLETED, "reached the turn limit")
                 await self._turn(conv)
         except asyncio.CancelledError:
             raise
         except Exception as e:
             log.exception("conversation %s failed", conv_id)
-            self._end(self._load(conv_id), "failed", f"{type(e).__name__}: {e}")
+            self._end(self._load(conv_id), ConversationStatus.FAILED, f"{type(e).__name__}: {e}")
 
     async def _turn(self, conv: Conversation) -> None:
         """One participant speaks: start its task, follow it, add the reply to the transcript."""
@@ -266,7 +267,7 @@ class ConversationManager:
                 if e.status != 502 or time.time() > deadline:
                     fresh = self._load(conv.id)  # `conv` is stale: messages may have been posted meanwhile
                     if fresh.status == ACTIVE:
-                        self._end(fresh, "failed", f"{p.name}: {e.detail}")
+                        self._end(fresh, ConversationStatus.FAILED, f"{p.name}: {e.detail}")
                     return None
                 self._set_current(conv.id, {"participant": p.name, "node": p.node, "state": "waiting_for_node",
                                             "detail": e.detail})
@@ -289,7 +290,7 @@ class ConversationManager:
                     continue  # unreachable for now; the task keeps running on its node
                 conv = self._load(conv_id)  # 401/403/404: asking again will not help
                 if conv.status == ACTIVE:
-                    self._end(conv, "failed", f"lost track of task {task.id} on {node}: {e.detail}"[:500])
+                    self._end(conv, ConversationStatus.FAILED, f"lost track of task {task.id} on {node}: {e.detail}"[:500])
                 return None
             # Reload after the await: a stop or a new message may have arrived meanwhile.
             conv = self._load(conv_id)
@@ -315,8 +316,8 @@ class ConversationManager:
             conv.current = None
             return self._save(conv)
         if task.status is not TaskStatus.SUCCEEDED:
-            return self._end(conv, "failed", f"{p.name}'s turn ended as {task.status}: "
-                                             f"{task.error or task.summary or ''}"[:500])
+            return self._end(conv, ConversationStatus.FAILED, f"{p.name}'s turn ended as {task.status}: "
+                                                                f"{task.error or task.summary or ''}"[:500])
         text = (task.summary or "").strip()
         me = next(x for x in conv.participants if x.name == p.name)
         me.session_id, me.node = task.session_id or me.session_id, p.node
@@ -327,4 +328,4 @@ class ConversationManager:
         conv.current = None
         self._save(conv)
         if conv.stop_token and conv.stop_token in text:
-            self._end(conv, "completed", f"{p.name} marked the goal as done")
+            self._end(conv, ConversationStatus.COMPLETED, f"{p.name} marked the goal as done")

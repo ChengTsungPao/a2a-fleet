@@ -3,11 +3,22 @@ from __future__ import annotations
 
 import time
 import uuid
+from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
 
-ACTIVE = "running"
+
+class ConversationStatus(StrEnum):
+    """Stored as these strings, so existing databases load unchanged."""
+
+    RUNNING = "running"
+    COMPLETED = "completed"  # reached its goal or turn limit; a direct line waiting for its next message
+    STOPPED = "stopped"  # a person stopped it
+    FAILED = "failed"
+
+
+ACTIVE = ConversationStatus.RUNNING
 MAX_TRANSCRIPT = 40  # messages replayed to a participant without a session
 MAX_RETRIES = 3  # times a turn is re-run after its node restarted mid-turn
 ROOM, DIRECT = "room", "direct"
@@ -67,7 +78,7 @@ class Conversation(BaseModel):
     id: str = Field(default_factory=lambda: "c_" + uuid.uuid4().hex[:12])
     host_node: str
     kind: str = ROOM  # room | direct
-    status: str = ACTIVE  # running | completed | stopped | failed
+    status: ConversationStatus = ACTIVE
     reason: str | None = None  # why it ended
     topic: str
     participants: list[Participant]
