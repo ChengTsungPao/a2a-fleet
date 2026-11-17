@@ -9,3 +9,7 @@ fleet.toml
 data/
 .playwright-mcp/
 build/
+
+# test coverage data
+.coverage
+htmlcov/
