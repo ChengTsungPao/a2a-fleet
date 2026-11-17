@@ -131,7 +131,7 @@ def create_app(cfg: Config, link_http: httpx.AsyncClient | None = None) -> Fleet
         return JSONResponse({"detail": str(exc)}, status_code=403)
 
     app.include_router(build_router(fleet, conversations, pairing))
-    app.include_router(build_public_router(pairing, fleet))
+    app.include_router(build_public_router(pairing))
     _mount_remote(app, cfg, service)
 
     # Optional features and the user's plugins attach the same way: setup(ctx).

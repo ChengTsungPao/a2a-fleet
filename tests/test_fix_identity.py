@@ -228,7 +228,7 @@ def make_svc(tmp_path, monkeypatch):
 
     def make(notifiers):
         s = FleetService(make_config(tmp_path, notifiers=notifiers))
-        bots.attach(s)  # what the app does; a bare service has no bots
+        s.bots = bots.attach(s)  # what the app does (kept on the service here for the tests to reach)
         made.append(s)
         return s
     yield make
