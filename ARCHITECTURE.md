@@ -308,7 +308,8 @@ src/a2a_fleet/
     turns.py          誰先講（策略）、對每個參與者說什麼（prompt）
     manager.py        協調器：開始、插話、ask、停止、回合迴圈
   net/              ⑤ 連線：節點怎麼找到彼此、怎麼互通（建立在 core 之上）
-    fleet.py          多節點路由、auto 派工；peer 可在執行中新增與移除
+    fleet.py          多節點路由、auto 派工；peer 可在執行中新增與移除。回傳 `Task`、`LogChunk`、`AuditEvent`，
+                      peer 的回應只在這裡驗證一次（多的欄位忽略、少的用預設值；讀不懂的回 502）
     transports.py     PeerTransport 介面與 http 實作
     link.py           mailbox transport（hub 端）與 LinkClient（地端主動連出）
     discovery.py      找出 ZeroTier 介面與子網，逐一詢問 /pair/hello

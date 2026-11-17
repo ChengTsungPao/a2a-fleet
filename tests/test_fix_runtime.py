@@ -82,7 +82,7 @@ def test_a_stop_during_a_task_poll_is_kept_and_the_agent_cancelled(tmp_path):
 
         async def slow_get(*a, **k):
             task = await real_get(*a, **k)
-            if task["status"] == "running" and not release.is_set():
+            if task.status == "running" and not release.is_set():
                 in_get.set()
                 await release.wait()  # the stop lands while the orchestrator is waiting here
             return task

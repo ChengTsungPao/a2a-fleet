@@ -14,17 +14,20 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Any
+from typing import Any, TypeVar
+
+from pydantic import TypeAdapter, ValidationError
 
 from ..auth import Principal
 from ..config import Config, PeerConfig
 from ..core.errors import NoCapacity, NotFound, Refused
 from ..core.service import FleetService
-from ..models import TERMINAL, ApprovalDecision, DelegationPacket, TaskStatus
+from ..models import TERMINAL, ApprovalDecision, AuditEvent, DelegationPacket, LogChunk, Task, TaskStatus
 from . import link  # noqa: F401  (registers the "mailbox" transport)
 from .transports import TRANSPORTS, PeerError, PeerTransport
 
 AUTO = "auto"
+T = TypeVar("T")
 
 
 class Fleet:
@@ -69,6 +72,17 @@ class Fleet:
             raise NotFound(f"unknown node '{node}'; known nodes: {known}")
         return await transport.request(caller.name, method, path, params, json)
 
+    async def _peer_as(self, shape: type[T], node: str, caller: Principal, method: str, path: str,
+                       params: dict[str, Any] | None = None, json: Any = None) -> T:
+        """A peer's answer as `shape`, checked once, here. Fields a newer peer adds
+        are ignored and ones an older peer lacks take their defaults; an answer
+        that still does not fit is the peer's fault (502), not the caller's."""
+        data = await self._peer(node, caller, method, path, params, json)
+        try:
+            return TypeAdapter(shape).validate_python(data)
+        except ValidationError as e:
+            raise PeerError(502, f"[{node}] sent an answer this node cannot read: {e}"[:500]) from e
+
     # ---- nodes and placement ----
     async def nodes(self, caller: Principal) -> list[dict[str, Any]]:
         caller.require("read")
@@ -105,59 +119,61 @@ class Fleet:
             candidates.append((load, 0 if n.get("self") else 1, n["name"]))
         if not candidates:
             raise NoCapacity(f"no online node offers agent '{packet.agent}'"
-                              + (f" with labels {sorted(need)}" if need else ""))
+                             + (f" with labels {sorted(need)}" if need else ""))
         return min(candidates)[2]
 
     # ---- task operations ----
-    async def submit(self, packet: DelegationPacket, caller: Principal) -> dict[str, Any]:
+    async def submit(self, packet: DelegationPacket, caller: Principal) -> Task:
         caller.require("run")
         if packet.target_node == AUTO:
             packet = packet.model_copy(update={"target_node": await self.place(packet, caller)})
         if self.is_local(packet.target_node):
-            return self.local.submit(packet, caller).model_dump(mode="json")
-        return await self._peer(packet.target_node, caller, "POST", "/tasks",
-                                json=packet.model_dump(mode="json"))
+            return self.local.submit(packet, caller)
+        return await self._peer_as(Task, packet.target_node, caller, "POST", "/tasks",
+                                   json=packet.model_dump(mode="json"))
 
-    async def get(self, task_id: str, node: str | None, caller: Principal) -> dict[str, Any]:
+    async def get(self, task_id: str, node: str | None, caller: Principal) -> Task:
         caller.require("read")
         if self.is_local(node):
-            return self.local.get(task_id).model_dump(mode="json")
-        return await self._peer(node, caller, "GET", f"/tasks/{task_id}")
+            return self.local.get(task_id)
+        return await self._peer_as(Task, node, caller, "GET", f"/tasks/{task_id}")
 
     async def list(self, node: str | None, caller: Principal, status: list[str] | None = None,
-                   limit: int = 50, before: float | None = None) -> list[dict[str, Any]]:
+                   limit: int = 50, before: float | None = None) -> list[Task]:
         caller.require("read")
         if self.is_local(node):
             unknown = set(status or []) - set(TaskStatus)
             if unknown:
                 raise Refused(f"unknown status {sorted(unknown)}; known: {[s.value for s in TaskStatus]}")
             statuses = [TaskStatus(s) for s in status] if status else None
-            return [t.model_dump(mode="json") for t in self.local.list(statuses, limit, before)]
-        return await self._peer(node, caller, "GET", "/tasks",
-                                params={"status": status, "limit": limit, "before": before})
+            return self.local.list(statuses, limit, before)
+        return await self._peer_as(list[Task], node, caller, "GET", "/tasks",
+                                   params={"status": status, "limit": limit, "before": before})
 
     async def log(self, task_id: str, node: str | None, caller: Principal, offset: int = 0,
-                  limit: int = 65536, stream: str = "stdout") -> dict[str, Any]:
+                  limit: int = 65536, stream: str = "stdout") -> LogChunk:
         caller.require("read")
         if self.is_local(node):
-            return self.local.read_log(task_id, offset, limit, stream).model_dump()
-        return await self._peer(node, caller, "GET", f"/tasks/{task_id}/log",
-                                params={"offset": offset, "limit": limit, "stream": stream})
+            return self.local.read_log(task_id, offset, limit, stream)
+        return await self._peer_as(LogChunk, node, caller, "GET", f"/tasks/{task_id}/log",
+                                   params={"offset": offset, "limit": limit, "stream": stream})
 
-    async def cancel(self, task_id: str, node: str | None, caller: Principal) -> dict[str, Any]:
+    async def cancel(self, task_id: str, node: str | None, caller: Principal) -> Task:
         caller.require("run")
         if self.is_local(node):
-            return self.local.cancel(task_id, caller).model_dump(mode="json")
-        return await self._peer(node, caller, "POST", f"/tasks/{task_id}/cancel")
+            return self.local.cancel(task_id, caller)
+        return await self._peer_as(Task, node, caller, "POST", f"/tasks/{task_id}/cancel")
 
     async def decide(self, task_id: str, node: str | None, decision: ApprovalDecision,
-                     caller: Principal) -> dict[str, Any]:
+                     caller: Principal) -> Task:
         caller.require("approve")
         if self.is_local(node):
-            return self.local.decide(task_id, decision, caller).model_dump(mode="json")
-        return await self._peer(node, caller, "POST", f"/tasks/{task_id}/approval",
-                                json=decision.model_dump())
+            return self.local.decide(task_id, decision, caller)
+        return await self._peer_as(Task, node, caller, "POST", f"/tasks/{task_id}/approval",
+                                   json=decision.model_dump())
 
+    # Usage rows, the audit check and node descriptions stay plain dicts: each is
+    # passed through to one reader (REST, the UI) without being looked into.
     async def usage(self, node: str | None, caller: Principal, days: float = 7) -> list[dict[str, Any]]:
         caller.require("read")
         if self.is_local(node):
@@ -165,13 +181,12 @@ class Fleet:
         return await self._peer(node, caller, "GET", "/usage", params={"days": days})
 
     async def audit(self, node: str | None, caller: Principal, limit: int = 100,
-                    before_seq: int | None = None, task_id: str | None = None) -> list[dict[str, Any]]:
+                    before_seq: int | None = None, task_id: str | None = None) -> list[AuditEvent]:
         caller.require("read")
         if self.is_local(node):
-            events = self.local.store.list_audit(min(max(limit, 1), 1000), before_seq, task_id)
-            return [e.model_dump() for e in events]
-        return await self._peer(node, caller, "GET", "/audit",
-                                {"limit": limit, "before_seq": before_seq, "task_id": task_id})
+            return self.local.store.list_audit(min(max(limit, 1), 1000), before_seq, task_id)
+        return await self._peer_as(list[AuditEvent], node, caller, "GET", "/audit",
+                                   {"limit": limit, "before_seq": before_seq, "task_id": task_id})
 
     async def verify_audit(self, node: str | None, caller: Principal) -> dict[str, Any]:
         caller.require("read")
@@ -180,12 +195,12 @@ class Fleet:
         return await self._peer(node, caller, "GET", "/audit/verify")
 
     async def wait(self, task_id: str, node: str | None, caller: Principal,
-                   timeout_s: float) -> dict[str, Any]:
+                   timeout_s: float) -> Task:
         """Poll until the task is terminal or the (short) timeout passes."""
         deadline = asyncio.get_running_loop().time() + timeout_s
         interval = 0.5 if self.is_local(node) else 2.0
         while True:
             task = await self.get(task_id, node, caller)
-            if TaskStatus(task["status"]) in TERMINAL or asyncio.get_running_loop().time() >= deadline:
+            if task.status in TERMINAL or asyncio.get_running_loop().time() >= deadline:
                 return task
             await asyncio.sleep(interval)
