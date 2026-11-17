@@ -327,6 +327,12 @@ gpu = ["nvidia-smi"]
 
 也可以不裝 fleet 單獨跑：`PC_REMOTE_TOKEN=... pc-remote serve --host <ZeroTier 位址>`。
 
+幾件要知道的事：
+
+- **`[remote]` 的鍵打錯會讓節點拒絕啟動**，並指出是哪個鍵（例如把 `features` 打成 `feautres`）。以前打錯的鍵會被忽略，功能就悄悄停在預設值。
+- **登入**：頁面的 token 放在哪個 `localStorage` 鍵由宿主決定。內嵌在 fleet 時與 Fleet UI 共用同一個鍵，所以在任一頁登入或登出，另一頁跟著生效；單獨執行時用它自己的鍵。頁面要先成功登入一次才知道鍵的名稱，所以**每個瀏覽器第一次打開 `/remote/` 要貼一次 token**（即使 Fleet UI 已經登入），之後就不用了。
+- **`pc_remote` 是選用的**：環境裡沒有這個套件時，節點照常啟動，只是沒有 `/remote/`，啟動 log 會寫一行說明。
+
 ### 4.5 用聊天機器人通知與審批
 
 任務完成或需要審批時推播到聊天軟體；開啟 `approve` 後，審批請求下方會有 Approve / Reject 按鈕。
@@ -474,6 +480,7 @@ flowchart LR
 | hub 的反向通道佇列在記憶體 | hub 重啟會掉未送達的請求 | 呼叫方收到 `502` 後重試 |
 | 反向通道只傳 JSON | 經 hub 不能下載檔案或截圖（回 `415`） | 直接連該節點 |
 | 用量配額預設不啟用，而且每個節點各自計算 | 沒設定時有 token 的人可以無限派工；同一個人在三台機器各有一份額度 | 在 `[pool.quotas]` 設定每人上限（見 [docs/POOL.md](docs/POOL.md)）；跨節點的總額度要等雲端 hub |
+| 模型花費只計入會回報價格的 agent | 目前只有 `claude`（Claude Code）回報；`codex`、`antigravity`、`command`、`action` 的任務花費記為 0，花費配額對它們無效 | 對這些 agent 用任務數或執行分鐘的配額；自訂 adapter 可在 `AgentResult.cost_usd` 回報 |
 | 沒有速率限制 | 短時間內可以送出很多請求 | 用配額的任務數上限，或政策規則要求審批 |
 | 從聊天機器人派的工作只在 bot 所在的節點執行 | 不能從聊天直接派到別台 | 在該節點上派；或用網頁、CLI、harness |
 | PC Remote 的媒體鍵只有 Windows；剪貼簿、截圖、電源在 macOS / Linux 未實測 | — | — |
@@ -581,7 +588,10 @@ provider = "aws"
 region = "ap-northeast-1"
 tier = 1
 
-[remote]                          # 手機控制這台電腦
+[store]                           # 任務、對話、稽核存在哪裡；預設就是 sqlite，可整段省略
+kind = "sqlite"                   # <data_dir>/fleet.db；其他種類由外掛註冊
+
+[remote]                          # 手機控制這台電腦；內容由 pc_remote 驗證，鍵打錯會拒絕啟動
 enabled = true
 features = ["status", "actions", "clipboard", "files", "screenshot", "media", "power"]
 file_roots = ["C:/Users/me/Documents"]
@@ -712,13 +722,15 @@ CI（`.github/workflows/ci.yml`）在 Linux、Windows、macOS 上跑 lint 與全
 | `test_link_and_placement.py` | 反向通道、自動派工、用量 |
 | `test_pairing.py` | 配對碼、雙向生效、重啟後保留、錯誤碼鎖定、取消配對、探索 |
 | `test_cli.py` | `fleet` 的每個指令，對真實的本機節點執行 |
-| `test_remote.py` | pc_remote 內嵌與獨立執行、權限、檔案邊界、不依賴 fleet |
+| `test_remote.py` | pc_remote 內嵌在 fleet：權限、檔案邊界、稽核；沒裝 pc_remote 時節點照常啟動；`[remote]` 打錯鍵會被拒絕 |
+| `test_remote_standalone.py` | pc_remote 單獨執行（完全不匯入 fleet）：驗證、`/info`、狀態、宿主介面 |
+| `test_store.py` | 儲存介面：工廠與註冊表、換一個後端給 service 用、每種 agent 的花費計量與舊資料相容 |
 | `test_remote_status.py` | 狀態頁不等待程序排行、CPU 佔比的算法、取樣失敗時保留上一次結果 |
 | `test_bots.py` | bot 樣板的共用規則、各平台的送出內容與簽章驗證、webhook 路由、新增平台的範例 |
 | `test_units.py` | adapter 解析、政策比對、記憶來源、狀態檔、探索、外掛 |
 | `test_review_fixes.py` | 每個在 review 中找到的缺陷各一個回歸測試 |
 | `test_handoff.py` | 雲 → 地 → 雲的交接；地端離線時等待、回來後接續、逾時放棄 |
-| `test_architecture.py` | 讀每個 import，檢查分層方向；`pc_remote` 不依賴 fleet |
+| `test_architecture.py` | 讀每個 import，檢查分層方向；`pc_remote` 不依賴 fleet，fleet 只有 `app.py` 認得 `pc_remote` |
 | `test_map.py` | 節點回報自己的連線（地圖的資料來源）；記憶來源預設關閉、可關 |
 | `test_pool.py` | 配額：沒設定就不載入、超過即拒絕、同一個人不論經哪台只算一次 |
 | `test_distribution.py` | `fleet up`、執行檔的路徑、安裝程式與發佈流程的檔名一致 |

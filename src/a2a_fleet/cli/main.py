@@ -67,9 +67,9 @@ def cmd_serve(a: argparse.Namespace) -> None:
 
 
 def cmd_audit_verify(a: argparse.Namespace) -> None:
-    from ..core.store import Store
+    from ..core.store import open_store
 
-    result = Store(Path(load_config(a.config).data_dir) / "fleet.db").verify_audit()
+    result = open_store(load_config(a.config)).verify_audit()
     print(json.dumps(result, indent=2))
     sys.exit(0 if result["ok"] else 1)
 

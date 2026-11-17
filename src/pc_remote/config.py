@@ -1,12 +1,15 @@
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 FEATURES = ("status", "actions", "clipboard", "files", "screenshot", "media", "power")
 POWER_ACTIONS = ("lock", "sleep", "restart", "shutdown")
 
 
 class RemoteConfig(BaseModel):
+    # A misspelt key would silently leave a feature in its default state, so it is an error.
+    model_config = ConfigDict(extra="forbid")
+
     enabled: bool = True
     # Read-only status is on by default; everything that changes the machine is opt-in.
     features: list[str] = ["status"]
