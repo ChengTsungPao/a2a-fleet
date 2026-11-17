@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 import a2a_fleet.bots.line  # noqa: F401  (platform modules are loaded on demand)
 import a2a_fleet.bots.telegram  # noqa: F401
-from a2a_fleet import state
+from a2a_fleet import bots, state
 from a2a_fleet.app import create_app
 from a2a_fleet.auth import Principal, hash_token
 from a2a_fleet.bots import Reply
@@ -228,6 +228,7 @@ def make_svc(tmp_path, monkeypatch):
 
     def make(notifiers):
         s = FleetService(make_config(tmp_path, notifiers=notifiers))
+        bots.attach(s)  # what the app does; a bare service has no bots
         made.append(s)
         return s
     yield make

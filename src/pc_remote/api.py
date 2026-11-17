@@ -8,8 +8,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import system
@@ -28,14 +29,32 @@ class Host:
         sign-in serves both.
     home: a link back to the host's own page, as {"label": ..., "href": ...}.
 
-    The page learns the last two (and who is calling) from `/info`, so it never
-    has to call the host's API.
+    The page learns the last two from `host.json` before anyone signs in (see
+    `mount_page`) and who is calling from `/info`, so it never has to call the
+    host's API.
     """
 
     require: Callable[[str], str]
     audit: Callable[[str, str, dict[str, Any]], None] = lambda actor, action, detail: None
     token_key: str = "pc_remote.token"
     home: dict[str, str] | None = None
+
+
+WEB_DIR = Path(__file__).parent / "web"
+
+
+def mount_page(app: FastAPI, host: Host, path: str = "/remote") -> None:
+    """Serve the web page, and `host.json` beside it.
+
+    The page must know which localStorage key holds the token before it can make
+    an authenticated call, so these two host settings are served without one.
+    They are names and a link, never data about the computer.
+    """
+    @app.get(f"{path}/host.json", include_in_schema=False)
+    async def page_host() -> dict[str, Any]:
+        return {"token_key": host.token_key, "home": host.home}
+
+    app.mount(path, StaticFiles(directory=WEB_DIR, html=True), name="remote")
 
 
 class ClipboardBody(BaseModel):
