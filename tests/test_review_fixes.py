@@ -101,7 +101,7 @@ def test_command_agent_without_its_executable_is_not_offered(tmp_path):
         h = {"Authorization": f"Bearer {OPERATOR}"}
         assert c.get("/api/v1/node", headers=h).json()["agents"] == [{"name": "ghost", "kind": "command", "available": False}]
         r = c.post("/api/v1/tasks", headers=h, json={"target_node": "auto", "agent": "ghost", "instruction": "x"})
-        assert r.status_code == 422 and "no online node offers agent 'ghost'" in r.json()["detail"]
+        assert r.status_code == 503 and "no online node offers agent 'ghost'" in r.json()["detail"]
 
 
 # ---- logs ----

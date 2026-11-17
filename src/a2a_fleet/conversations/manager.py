@@ -7,7 +7,7 @@ import time
 from typing import Any
 
 from ..auth import Principal, originator
-from ..core.service import Conflict, NotFound
+from ..core.errors import Conflict, NotFound, Refused
 from ..models import TERMINAL, DelegationPacket, TaskStatus
 from ..net.fleet import Fleet
 from ..net.transports import PeerError
@@ -69,7 +69,7 @@ class ConversationManager:
         """An outside speaker adds a message. `more_turns` re-opens a finished conversation."""
         caller.require("run")
         if speaker not in OUTSIDE_SPEAKERS:
-            raise ValueError(f"speaker must be one of {OUTSIDE_SPEAKERS}")
+            raise Refused(f"speaker must be one of {OUTSIDE_SPEAKERS}")
         conv = self.get(conv_id)
         self._require_owner(conv, caller)
         conv.messages.append(Message(seq=len(conv.messages) + 1, ts=time.time(),
@@ -100,7 +100,7 @@ class ConversationManager:
             conv = self.get(thread_id)
             self._require_owner(conv, caller)
             if conv.kind != DIRECT:
-                raise ValueError(f"'{thread_id}' is a room, not a direct line; use post_message")
+                raise Refused(f"'{thread_id}' is a room, not a direct line; use post_message")
             if conv.status == ACTIVE:
                 raise Conflict("the previous message is still being answered; collect the reply first")
         else:

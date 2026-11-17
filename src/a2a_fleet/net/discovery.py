@@ -18,6 +18,8 @@ from typing import Any
 import httpx
 import psutil
 
+from ..core.errors import Refused
+
 MAX_HOSTS = 4094  # refuse to walk anything larger than a /20
 DEFAULT_PORT = 8765
 
@@ -60,12 +62,15 @@ def overlay_address() -> str | None:
 
 def hosts_of(subnets: list[str] | None = None) -> list[str]:
     """Addresses to probe: the given subnets, or every ZeroTier subnet."""
-    networks = ([ipaddress.ip_network(s, strict=False) for s in subnets] if subnets
-                else [n.network for n in overlay_networks()])
+    try:
+        networks = ([ipaddress.ip_network(s, strict=False) for s in subnets] if subnets
+                    else [n.network for n in overlay_networks()])
+    except ValueError as e:
+        raise Refused(f"not a subnet: {e}") from e
     hosts: list[str] = []
     for net in networks:
         if net.num_addresses - 2 > MAX_HOSTS:
-            raise ValueError(f"{net} is too large to scan; name a subnet of /20 or smaller")
+            raise Refused(f"{net} is too large to scan; name a subnet of /20 or smaller")
         hosts += [str(h) for h in (net.hosts() if net.prefixlen < 31 else net)]
     return list(dict.fromkeys(hosts))
 

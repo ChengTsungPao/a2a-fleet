@@ -17,6 +17,7 @@ from a2a_fleet.auth import Principal, hash_token
 from a2a_fleet.config import AgentConfig, Config, MemoryProviderConfig, NotifierConfig, PeerConfig, TokenConfig, load_config
 from a2a_fleet.conversations import STRATEGIES
 from a2a_fleet.core import memory
+from a2a_fleet.core.errors import Refused
 from a2a_fleet.core.policy import PolicyEngine
 from a2a_fleet.entry.mcp_stdio import run as run_bridge
 from a2a_fleet.models import DelegationPacket, Task, TaskStatus
@@ -200,7 +201,7 @@ def test_logs_can_be_read_in_pieces(svc, operator):
     assert rest.text.startswith("EFGHIJ") and rest.eof
     assert svc.read_log(t.id, offset=-3).offset == rest.next_offset - 3  # negative = from the end
     assert svc.read_log(t.id, stream="stderr").text == ""
-    with pytest.raises(ValueError):
+    with pytest.raises(Refused):
         svc.read_log(t.id, stream="stdout2")
 
 
@@ -264,7 +265,7 @@ def test_only_zerotier_interfaces_are_scanned(monkeypatch):
     assert [(n.address, str(n.network)) for n in nets] == [("10.46.54.233", "10.46.54.0/24"), ("172.25.0.5", "172.25.0.0/16")]
     assert discovery.overlay_address() == "10.46.54.233"
     assert len(discovery.hosts_of(["10.46.54.0/24"])) == 254 and discovery.hosts_of(["10.0.0.7/32"]) == ["10.0.0.7"]
-    with pytest.raises(ValueError, match="too large"):
+    with pytest.raises(Refused, match="too large"):
         discovery.hosts_of()  # the /16 is refused rather than walked
     monkeypatch.setattr(discovery.psutil, "net_if_addrs", lambda: {})
     assert discovery.overlay_address() is None and discovery.hosts_of() == []

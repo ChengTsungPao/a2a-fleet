@@ -32,7 +32,7 @@ from pydantic import BaseModel, Field
 from .. import __version__, state
 from ..auth import Authenticator, Principal, hash_token, new_token
 from ..config import Config, PeerConfig, Role, TokenConfig
-from ..core.service import Conflict
+from ..core.errors import Conflict, FleetError, Refused
 from .fleet import Fleet
 
 CODE_TTL_S = 600
@@ -49,7 +49,7 @@ class ClaimBody(BaseModel):
     token: str = Field(..., min_length=16, max_length=200)
 
 
-class PairingError(Exception):
+class PairingError(FleetError):
     """The pairing request was refused (wrong or expired code, bad name)."""
 
     status = 403
@@ -167,7 +167,7 @@ class PairingManager:
     def issue_token(self, caller: Principal, name: str, role: Role = "operator") -> str:
         caller.require("admin")
         if not _NAME.match(name):
-            raise ValueError("token names may contain letters, digits, '.', '_' and '-'")
+            raise Refused("token names may contain letters, digits, '.', '_' and '-'")
         token = self._issue(name, role, forwarder=False)
         self._persist()
         self.store.audit(caller.name, "token.issued", None, token=name, role=role)

@@ -6,7 +6,7 @@ from typing import Any
 
 from ..auth import Principal, originator
 from ..config import PoolConfig, Quota
-from ..core.policy import PolicyError
+from ..core.errors import QuotaExceeded
 from ..core.store import Store
 from ..models import DelegationPacket
 
@@ -49,5 +49,5 @@ class QuotaCheck:
         for field, unit in (("tasks", "tasks"), ("run_minutes", "minutes of run time"), ("cost_usd", "USD of model cost")):
             limit = getattr(quota, field)
             if limit is not None and used[field] >= limit:
-                raise PolicyError(f"quota reached for '{who}': {used[field]:g} of {limit:g} {unit} "
+                raise QuotaExceeded(f"quota reached for '{who}': {used[field]:g} of {limit:g} {unit} "
                                   f"in the last {self.cfg.window_days:g} day(s)")

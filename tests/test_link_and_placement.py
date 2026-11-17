@@ -89,7 +89,7 @@ def test_auto_placement_on_one_node(cfg):
         assert ok.status_code == 201 and ok.json()["node"] == "test-node"
         none = c.post("/api/v1/tasks", headers=H(OPERATOR),
                       json={"target_node": "auto", "agent": "echo", "instruction": "x", "requires": ["gpu"]})
-        assert none.status_code == 422 and "gpu" in none.json()["detail"]
+        assert none.status_code == 503 and "gpu" in none.json()["detail"]  # no capacity, not a bad request
 
 
 def test_usage_is_metered_per_caller(cfg):
