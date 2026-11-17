@@ -58,11 +58,14 @@ class ClaudeAdapter(_CliAdapter):
             return AgentResult(False, tail(stderr) or tail(stdout) or "agent produced no result", session)
         meta = {k: result[k] for k in ("total_cost_usd", "num_turns", "duration_ms") if k in result}
         ok = exit_code == 0 and not result.get("is_error")
-        return AgentResult(ok, str(result.get("result") or result.get("subtype") or ""), session, meta)
+        return AgentResult(ok, str(result.get("result") or result.get("subtype") or ""), session, meta,
+                           cost_usd=result.get("total_cost_usd"))
 
 
 @register("codex")
 class CodexAdapter(_CliAdapter):
+    """Headless Codex. The events parsed here carry no price, so `cost_usd` stays None."""
+
     default_command = "codex"
 
     def build(self, task: Task, prompt: str) -> Invocation:
@@ -90,7 +93,8 @@ class CodexAdapter(_CliAdapter):
 @register("antigravity")
 class AntigravityAdapter(_CliAdapter):
     """Antigravity CLI (`agy`). Its print mode takes the prompt as an argument, so the
-    NDJSON stream mode is used instead: the prompt still travels on stdin."""
+    NDJSON stream mode is used instead: the prompt still travels on stdin.
+    Its result event has turns and duration but no price, so `cost_usd` stays None."""
 
     default_command = "agy"
 

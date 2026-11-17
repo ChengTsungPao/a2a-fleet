@@ -1,4 +1,9 @@
-"""SQLite persistence: tasks and the hash-chained audit log.
+"""Persistence: tasks, conversations and the hash-chained audit log.
+
+`Store` is the interface the rest of the code depends on; `SqliteStore` is the
+one backend today. A store is always opened with `open_store(cfg)`, which picks
+the backend named by `[store] kind`, so another backend is a new class plus
+`@register_store("kind")` and no caller changes.
 
 Tasks are stored as a JSON document plus a few indexed columns, so adding a
 field to `Task` never needs a migration.
@@ -6,13 +11,15 @@ field to `Task` never needs a migration.
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import sqlite3
 import threading
 import time
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable, Protocol
 
+from ..config import Config
 from ..models import AuditEvent, Task, TaskStatus
 
 SCHEMA = """
@@ -55,7 +62,56 @@ def _audit_hash(prev: str, ts: float, actor: str, action: str, task_id: str | No
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
-class Store:
+class Store(Protocol):
+    """What a storage backend provides: exactly the calls the rest of the code makes."""
+
+    def close(self) -> None: ...
+
+    # ---- tasks ----
+    def insert_task(self, task: Task) -> None: ...
+    def save_task(self, task: Task) -> None: ...
+    def get_task(self, task_id: str) -> Task | None: ...
+    def find_idempotent(self, requester: str, key: str) -> Task | None: ...
+    def list_tasks(self, statuses: Iterable[TaskStatus] | None = None, limit: int = 50,
+                   before: float | None = None) -> list[Task]: ...
+    def count_by_status(self) -> dict[str, int]: ...
+    def delete_tasks_before(self, ts: float) -> list[str]: ...
+    def usage(self, since: float) -> list[dict[str, Any]]: ...
+
+    # ---- conversations (JSON documents, like tasks) ----
+    def save_conversation(self, conv_id: str, status: str, created_at: float, data: str) -> None: ...
+    def get_conversation(self, conv_id: str) -> str | None: ...
+    def list_conversations(self, status: str | None = None, limit: int = 50) -> list[str]: ...
+
+    # ---- audit (append-only, hash-chained) ----
+    def audit(self, actor: str, action: str, task_id: str | None = None, /, **detail: Any) -> None: ...
+    def list_audit(self, limit: int = 100, before_seq: int | None = None,
+                   task_id: str | None = None) -> list[AuditEvent]: ...
+    def verify_audit(self) -> dict[str, Any]: ...
+
+
+StoreFactory = Callable[[Config], Store]
+STORES: dict[str, StoreFactory] = {}
+
+
+def register_store(kind: str) -> Callable[[StoreFactory], StoreFactory]:
+    """Make a backend selectable with `[store] kind = "<kind>"`. The factory gets the whole config."""
+    def deco(factory: StoreFactory) -> StoreFactory:
+        STORES[kind] = factory
+        return factory
+    return deco
+
+
+def open_store(cfg: Config) -> Store:
+    """The one place a store is created from the config."""
+    for module in cfg.plugins:  # a backend may live in a plugin, and the CLI opens a store without a service
+        importlib.import_module(module)
+    if cfg.store.kind not in STORES:
+        raise ValueError(f"[store] unknown kind '{cfg.store.kind}' (known: {sorted(STORES)})")
+    return STORES[cfg.store.kind](cfg)
+
+
+class SqliteStore:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
@@ -133,7 +189,9 @@ class Store:
         """Metering: what each caller consumed on this node, per agent.
 
         Aggregated by SQLite straight from the JSON documents, so the (long)
-        instructions and summaries are never loaded.
+        instructions and summaries are never loaded. Cost is the task's `cost_usd`,
+        whichever agent ran it; tasks stored before that field existed only have
+        Claude Code's `meta.total_cost_usd`, which still counts.
         """
         query = """
             SELECT requester,
@@ -141,7 +199,7 @@ class Store:
                    COUNT(*) AS tasks,
                    SUM(status = 'succeeded') AS succeeded,
                    SUM(MAX(0, COALESCE(json_extract(data, '$.finished_at') - json_extract(data, '$.started_at'), 0))) AS run_seconds,
-                   SUM(COALESCE(json_extract(data, '$.meta.total_cost_usd'), 0)) AS cost_usd
+                   SUM(COALESCE(json_extract(data, '$.cost_usd'), json_extract(data, '$.meta.total_cost_usd'), 0)) AS cost_usd
             FROM tasks WHERE created_at >= ?
             GROUP BY requester, agent ORDER BY run_seconds DESC, requester, agent"""
         with self._lock:
@@ -211,3 +269,8 @@ class Store:
                 return {"ok": False, "events": n, "broken_at_seq": r["seq"]}
             prev, n = r["hash"], n + 1
         return {"ok": True, "events": n, "head": prev}
+
+
+@register_store("sqlite")
+def _sqlite_store(cfg: Config) -> SqliteStore:
+    return SqliteStore(Path(cfg.data_dir) / "fleet.db")

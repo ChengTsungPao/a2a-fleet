@@ -13,8 +13,6 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from pc_remote.config import RemoteConfig
-
 DEFAULT_HOME = Path(os.environ.get("FLEET_HOME", Path.home() / ".a2a-fleet"))
 DEFAULT_CONFIG = DEFAULT_HOME / "fleet.toml"
 
@@ -140,6 +138,12 @@ class PoolConfig(BaseModel):
     quotas: dict[str, Quota] = {}
 
 
+class StoreConfig(BaseModel):
+    """Where tasks, conversations and the audit chain are kept (see core/store.py)."""
+
+    kind: str = "sqlite"  # "sqlite" (a file in data_dir) | a plugin kind
+
+
 class Config(BaseModel):
     node_name: str
     node_kind: Literal["edge", "cloud"] = "edge"
@@ -166,7 +170,10 @@ class Config(BaseModel):
     uplinks: list[UplinkConfig] = []
     pool: PoolConfig = PoolConfig()
     cloud: CloudConfig | None = None
-    remote: RemoteConfig = RemoteConfig()  # phone control of this computer (pc_remote)
+    store: StoreConfig = StoreConfig()
+    # Phone control of this computer. Kept as plain data: pc_remote is a separate
+    # package, which validates this table when the app mounts it (see app.py).
+    remote: dict[str, Any] = Field(default_factory=dict)
     # How long a conversation keeps retrying a participant whose node is offline.
     conversation_node_wait_s: int = 3600
 

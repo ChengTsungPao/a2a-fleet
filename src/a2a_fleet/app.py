@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -10,8 +11,6 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from mcp.server.transport_security import TransportSecuritySettings
-
-import pc_remote
 
 from . import __version__, pool
 from .auth import Authenticator, AuthMiddleware, caller
@@ -27,7 +26,7 @@ from .net.pairing import PairingError, PairingManager
 from .net.transports import PeerError
 
 WEB_DIR = Path(__file__).parent / "web"
-REMOTE_WEB_DIR = Path(pc_remote.__file__).parent / "web"
+log = logging.getLogger("a2a_fleet.app")
 
 
 class FleetApp(AuthMiddleware):
@@ -45,15 +44,37 @@ class FleetApp(AuthMiddleware):
     links: list[LinkClient]
 
 
-def _remote_host(service: FleetService) -> pc_remote.Host:
-    """Adapt fleet identity and audit to what pc_remote expects."""
+def _mount_remote(app: FastAPI, cfg: Config, service: FleetService) -> None:
+    """Serve pc_remote (its API and its page) from this node.
+
+    pc_remote is a separate package. This is the only place the fleet touches it:
+    the `[remote]` table is validated here, fleet identity and audit are adapted
+    to its `Host`, and a node without the package simply has no remote control.
+    """
+    try:
+        import pc_remote
+    except ImportError:
+        log.info("pc_remote is not installed: this node runs without remote control")
+        return
+    try:
+        settings = pc_remote.RemoteConfig.model_validate(cfg.remote)
+    except ValueError as e:
+        raise ValueError(f"the [remote] table of the config is not valid: {e}") from e
+    if not settings.enabled:
+        return
+
     def require(permission: str) -> str:
         p = caller()
         p.require("read" if permission == "view" else "control")
         return p.name
 
-    return pc_remote.Host(require=require,
-                          audit=lambda actor, action, detail: service.store.audit(actor, action, None, **detail))
+    host = pc_remote.Host(require=require,
+                          audit=lambda actor, action, detail: service.store.audit(actor, action, None, **detail),
+                          token_key="fleet.token",  # the Fleet UI's key: signed in there is signed in here
+                          home={"label": "Fleet", "href": "/"})
+    app.include_router(pc_remote.build_router(settings, host))
+    app.mount("/remote", StaticFiles(directory=Path(pc_remote.__file__).parent / "web", html=True), name="remote")
+    service.remote_features = list(settings.features)
 
 
 def create_app(cfg: Config, link_http: httpx.AsyncClient | None = None) -> FleetApp:
@@ -104,8 +125,7 @@ def create_app(cfg: Config, link_http: httpx.AsyncClient | None = None) -> Fleet
     app.include_router(build_router(fleet, conversations, pairing))
     app.include_router(pool.build_router(quotas))
     app.include_router(build_public_router(pairing, fleet))
-    if cfg.remote.enabled:
-        app.include_router(pc_remote.build_router(cfg.remote, _remote_host(service)))
+    _mount_remote(app, cfg, service)
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> dict[str, str]:
@@ -116,8 +136,6 @@ def create_app(cfg: Config, link_http: httpx.AsyncClient | None = None) -> Fleet
         return FileResponse(WEB_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
-    if cfg.remote.enabled:
-        app.mount("/remote", StaticFiles(directory=REMOTE_WEB_DIR, html=True), name="remote")
     app.mount("/", mcp_app)  # serves /mcp
 
     outer = FleetApp(app, authenticator)
