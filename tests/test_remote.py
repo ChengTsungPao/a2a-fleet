@@ -1,4 +1,6 @@
-"""pc_remote: embedded in the fleet daemon and running on its own."""
+"""pc_remote embedded in the fleet daemon (on its own: test_remote_standalone.py)."""
+import sys
+
 import pytest
 from conftest import ADMIN, OPERATOR, PY, VIEWER, make_config
 from fastapi.testclient import TestClient
@@ -41,6 +43,31 @@ def test_info_and_status(client):
     assert "top_processes" in s and "top_processes_age_s" in s  # the ranking itself is measured in the background
     assert client.get(f"{R}/status").status_code == 401
     assert client.get("/remote/").status_code == 200  # the page itself holds no data
+    # signed in to the Fleet UI is signed in here: the page is told the Fleet's key before any token
+    assert client.get("/remote/host.json").json() == {"token_key": "fleet.token", "home": {"label": "Fleet", "href": "/"}}
+
+
+def test_the_fleet_tells_the_page_who_is_calling_and_where_its_token_lives(client):
+    info = client.get(f"{R}/info", headers=H(VIEWER)).json()
+    assert info["caller"] == {"name": "watcher", "role": "view"}
+    assert info["token_key"] == "fleet.token" and info["home"] == {"label": "Fleet", "href": "/"}
+    assert client.get(f"{R}/info", headers=H(OPERATOR)).json()["caller"] == {"name": "desktop", "role": "control"}
+    node = client.get("/api/v1/node", headers=H(VIEWER)).json()
+    assert node["remote"] == ["status", "actions", "clipboard", "files", "screenshot", "media", "power"]
+
+
+def test_the_fleet_runs_without_pc_remote_installed(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "pc_remote", None)  # makes `import pc_remote` fail
+    with TestClient(create_app(make_config(tmp_path, remote=remote_cfg(tmp_path)))) as c:
+        node = c.get("/api/v1/node", headers=H(VIEWER))
+        assert node.status_code == 200 and node.json()["remote"] == []
+        assert c.get(f"{R}/info", headers=H(OPERATOR)).status_code == 404
+        assert c.get("/", headers=H(OPERATOR)).status_code == 200  # the Fleet UI is still there
+
+
+def test_an_unknown_remote_setting_is_refused_when_the_node_starts(tmp_path):
+    with pytest.raises(ValueError, match=r"(?s)\[remote\] table of the config is not valid.*feautres"):
+        create_app(make_config(tmp_path, remote={"feautres": ["clipboard"]}))
 
 
 def test_viewer_can_look_but_not_touch(client):
@@ -115,6 +142,7 @@ def test_features_are_off_unless_enabled(tmp_path):
     cfg = make_config(tmp_path, remote={"enabled": False})
     with TestClient(create_app(cfg)) as c:
         assert c.get(f"{R}/info", headers=H(OPERATOR)).status_code == 404
+        assert c.get("/api/v1/node", headers=H(OPERATOR)).json()["remote"] == []
 
 
 def test_runs_on_its_own_without_the_fleet(tmp_path):

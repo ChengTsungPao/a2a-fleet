@@ -196,7 +196,7 @@ flowchart TB
 | 從外面連回家、跨 NAT | 再加一台 hub 與 `uplinks` | 只有這裡才需要雲端 |
 | 把機器分給別人用並限制用量 | 再加 `pool`（`[pool.quotas]`） | 雲端（跨節點的總額度才需要） |
 
-對應到設定檔：沒有 `[[peers]]` 就是單機；沒有 `[[uplinks]]` 就不碰雲端；`[remote] enabled = false` 就沒有電腦控制；沒有 `[notifiers.*]` 就沒有聊天機器人。每一項都是「不設定就不存在」，而不是「要另外關掉」。
+對應到設定檔：沒有 `[[peers]]` 就是單機；沒有 `[[uplinks]]` 就不碰雲端；`[remote] enabled = false`（或環境裡沒有 `pc_remote` 套件）就沒有電腦控制；沒有 `[notifiers.*]` 就沒有聊天機器人。每一項都是「不設定就不存在」，而不是「要另外關掉」。
 
 ## 3. 主要流程
 
@@ -317,7 +317,7 @@ src/a2a_fleet/
     service.py        任務：提交、審批、取消、佇列、狀態轉換
     process.py        子程序：啟動、餵 prompt、砍掉整個程序樹
     policy.py         硬限制與政策規則
-    store.py          SQLite：任務、對話、雜湊鏈稽核、用量彙總
+    store.py          儲存介面 Store、工廠 open_store 與 SQLite 後端：任務、對話、雜湊鏈稽核、用量彙總
     memory.py         memory_ref 解析與 provider 註冊表
     notify.py         推播：webhook，以及交給它的 notifier（bot 就是這樣進來的）
   bots/             聊天機器人：ChatBot 樣板 + telegram、line、slack、discord（在 core 之上，由 app 掛上）
@@ -325,7 +325,7 @@ src/a2a_fleet/
   plugins.py        外掛的約定：setup(ctx)、PluginContext、匯入 plugins 列的模組
   agents/           agent adapter：claude、codex、antigravity、command、action
   auth.py           token → Principal（角色、scope）
-  config.py         fleet.toml 的 schema 與範本；載入時合併 managed.toml
+  config.py         fleet.toml 的 schema 與範本；載入時合併 managed.toml（`[remote]` 只當成一般資料，不匯入 pc_remote）
   state.py          程式管理的狀態檔：managed.toml、admin.token
   models.py         DelegationPacket、Task、TaskStatus、LogChunk、AuditEvent
   web/              Fleet UI
@@ -348,7 +348,7 @@ flowchart TB
 
 `bots` 與 `pool` 不在主線上：`core` 不匯入它們，只有 `app` 認識它們，並用和外掛相同的 `setup(ctx)` 把它們掛到節點上（見第 12 節）。聊天機器人會呼叫 `service.submit` / `service.decide`，所以它在 `core` 之上；`core` 只提供 `NotificationHub.add(name, notify)` 讓人把 notifier 交給它，沒有 `bots` 套件也能執行。
 
-這個方向由 `tests/test_architecture.py` 把關：它讀每個檔案的 import，對照允許的依賴表，有人加了反向依賴 CI 就會失敗。要找某個功能，先看功能地圖的區塊，再進對應的資料夾。
+這個方向由 `tests/test_architecture.py` 把關：它讀每個檔案的 import，對照允許的依賴表，有人加了反向依賴 CI 就會失敗。`pc_remote` 只有 `app.py` 可以匯入，而且是在掛載時才匯入：沒裝這個套件，節點照常運作。要找某個功能，先看功能地圖的區塊，再進對應的資料夾。
 
 ### 4.2 派工封包
 
@@ -419,11 +419,13 @@ stateDiagram-v2
 
 | `kind` | 啟動方式 | 結果解析 |
 |---|---|---|
-| `claude` | `claude -p --output-format stream-json --verbose [--resume id]` | `result` 事件的文字、`session_id`、花費 |
-| `codex` | `codex exec [resume id] --json --skip-git-repo-check -` | 最後一則 `agent_message`、`thread_id` |
-| `antigravity` | `agy --input-format stream-json --output-format stream-json [--conversation id]`；prompt 以一行 NDJSON 從 stdin 送入 | `result` 事件的 `response`、`conversation_id` |
-| `command` | 任何從 stdin 讀 prompt 的 CLI（本地模型、其他 harness 的 headless 模式、自訂腳本） | 輸出尾段為摘要 |
+| `claude` | `claude -p --output-format stream-json --verbose [--resume id]` | `result` 事件的文字、`session_id`、花費（`total_cost_usd`） |
+| `codex` | `codex exec [resume id] --json --skip-git-repo-check -` | 最後一則 `agent_message`、`thread_id`；不回報花費 |
+| `antigravity` | `agy --input-format stream-json --output-format stream-json [--conversation id]`；prompt 以一行 NDJSON 從 stdin 送入 | `result` 事件的 `response`、`conversation_id`；不回報花費 |
+| `command` | 任何從 stdin 讀 prompt 的 CLI（本地模型、其他 harness 的 headless 模式、自訂腳本） | 輸出尾段為摘要；不回報花費 |
 | `action` | 白名單動作表；`instruction` 只是動作名稱，不會被執行 | 同上 |
+
+花費的計量與 harness 無關：adapter 把這次執行的花費放在 `AgentResult.cost_usd`（不知道就留 `None`），service 存到任務的 `cost_usd`，`Store.usage` 加總的就是這個欄位。這個欄位出現之前存下的任務只有 Claude Code 的 `meta.total_cost_usd`，查詢時仍會算進去。目前內建的 adapter 只有 `claude` 會填：`codex` 與 `antigravity` 這裡解析的事件裡沒有價格（這一點是讀程式與測試用的輸出樣本確認的，沒有實際執行這兩個 CLI 驗證）。
 
 ### 4.5 REST API（`/api/v1`）
 
@@ -484,6 +486,8 @@ stateDiagram-v2
 | `admin.token` | 本機 admin token，讓本機的 `fleet` 指令免設定 | `fleet setup` |
 | `<data_dir>/fleet.db` | SQLite（WAL）：`tasks`、`conversations` 各是索引欄位加一份 JSON 文件；`audit` 只增不改 | 程式 |
 | `<data_dir>/logs/<task_id>.out\|.err` | agent 的原始輸出 | 程式 |
+
+儲存後端可以換：其他程式只依賴 `core/store.py` 的 `Store` 介面（一個 Protocol，列出目前用到的每個方法），而且只透過 `open_store(cfg)` 取得實例；它依 `[store] kind`（預設 `sqlite`）從註冊表 `STORES` 挑後端，不認得的種類在啟動時報錯。現在只有 SQLite 一個後端。
 
 `managed.toml` 與 `admin.token` 以「先寫暫存檔再置換」的方式寫入，在 POSIX 上權限是 600。超過 `retention_days` 的已結束任務與 log 會清掉；稽核不清。
 
@@ -633,7 +637,7 @@ class MyBot(ChatBot):
 |---|---|---|---|---|
 | 0 | 現在 | 無。全部在自己的機器上，UI 顯示「Cloud hub · not open yet」 | 無 | 0 |
 | 1 | 個人使用、要從外面連回家 | 一台最小的 Lightsail 或 EC2（arm64），跑 `deploy/Dockerfile` 的映像；SQLite 放在磁碟；前面放 Caddy 提供 TLS；定期把 `/data` 備份到 S3 | **無**，只需設定檔（`deploy/hub.example.toml`） | 每月數美元 |
-| 2 | 多人、要受管服務與自動復原 | ECS Fargate 單一 task + ALB；資料庫換 RDS PostgreSQL；log 放 S3；密鑰放 SSM Parameter Store | `Store` 加 PostgreSQL 後端；log 讀寫抽成介面 | 每月數十美元 |
+| 2 | 多人、要受管服務與自動復原 | ECS Fargate 單一 task + ALB；資料庫換 RDS PostgreSQL；log 放 S3；密鑰放 SSM Parameter Store | 寫一個實作 `Store` 介面的 PostgreSQL 後端並 `@register_store("postgres")`（呼叫端不用改）；log 讀寫抽成介面 | 每月數十美元 |
 | 3 | 多 task 水平擴充 | 多個 Fargate task；Aurora Serverless；mailbox 換 SQS 或 ElastiCache；CloudWatch | 新增一種 transport（佇列跨 task）；對話協調器加租約避免重複驅動 | 每月上百美元起 |
 | 4 | 雲端也跑 agent | Fargate / Batch 按任務啟動容器，或接 Bedrock | 新增 agent adapter 種類 | 依用量 |
 
@@ -641,7 +645,7 @@ class MyBot(ChatBot):
 
 - 雲端與地端是同一個映像與同一份設定格式。映像檔已建置並啟動驗證過。
 - 節點之間的傳輸是可替換的介面（`http`、`mailbox`，之後可加 `sqs`）。
-- 任務與對話以 JSON 文件儲存，換資料庫時 schema 很小。
+- 任務與對話以 JSON 文件儲存，換資料庫時 schema 很小；儲存已經是介面加註冊表（`Store`、`open_store`），新後端不用改呼叫端。
 - 節點有 `node_kind` 與 `[cloud]` 欄位，UI 會顯示供應商、區域與階段。
 
 **尚未做的事要說清楚**：AWS 帳號下沒有建立任何資源；階段 2 以上需要的 PostgreSQL 後端、S3 log、佇列 transport 都還沒有程式碼；沒有 CloudFormation / Terraform 範本。
@@ -672,7 +676,7 @@ named volume 裡的檔案沒辦法直接編輯。之後要改設定，用同樣�
 |---|---|---|
 | 節點宣告能力 | `labels`、可用 agent、目前負載，在 `list_nodes` 與 Fleet 頁可見 | 已實作 |
 | 媒合 | `target_node = "auto"`：在線、有該 agent、具備所有 `requires` 標籤者中選負載最低的；平手時選本機 | 已實作 |
-| 計量 | `GET /usage`：每個呼叫者在每個節點、每個 agent 的任務數、執行時間、模型花費 | 已實作 |
+| 計量 | `GET /usage`：每個呼叫者在每個節點、每個 agent 的任務數、執行時間、模型花費（花費只計入會回報價格的 agent，見 §4.4） | 已實作 |
 | 斷線處理 | 對話會等待節點回來；一般任務回 `502` 由呼叫方重試 | 部分 |
 | 配額 | 每個呼叫者的用量上限 | 已實作（選用，`pool/`，見 [docs/POOL.md](docs/POOL.md)） |
 | 定價、結算、陌生人節點 | — | 不做 |
@@ -706,9 +710,27 @@ flowchart LR
   CORE --> SYS
 ```
 
-- **宿主介面只有兩個函式**：`require(permission)` 回答「這個人能不能看／能不能操作」，`audit(actor, action, detail)` 記錄操作。內嵌在 fleet 時用 fleet 的 token 與稽核鏈；單獨執行時用一個 token。
+- **宿主介面（`Host`）有兩個函式與兩個給網頁的值**：`require(permission)` 回答「這個人能不能看／能不能操作」，`audit(actor, action, detail)` 記錄操作；`token_key` 是網頁存 token 的 `localStorage` 鍵，`home` 是回到宿主自己頁面的連結（可以沒有）。內嵌在 fleet 時用 fleet 的 token、稽核鏈與 Fleet UI 的鍵；單獨執行時用一個 token、自己的鍵、沒有回首頁的連結。
+- **網頁只呼叫 `/api/v1/remote`**。它需要知道的宿主資訊（token 的鍵、回首頁的連結、呼叫者的名字與權限）都由 `GET /info` 回傳，不再呼叫 fleet 的 `/api/v1/me`，也不寫死 fleet 的鍵。
+- **設定由 pc_remote 自己驗證**。fleet 的設定檔把 `[remote]` 當成一般資料；`app.py` 掛載時才交給 `RemoteConfig` 驗證（不認得的鍵會報錯），並把啟用的功能清單交給 service 放進節點資訊。環境裡沒有 `pc_remote` 時，節點照常啟動，只是沒有電腦控制。
 - **API 就是合約**。之後做 App 只要呼叫同一組端點，伺服器不用改。
 - **單獨執行**：`PC_REMOTE_TOKEN=... pc-remote serve --config remote.toml --host <overlay IP>`。
+
+要拆成獨立套件，還剩什麼：
+
+| 項目 | 現況 |
+|---|---|
+| fleet 的設定層匯入 `pc_remote` | 已解決：`config.py` 不匯入；只有 `app.py` 在掛載時匯入，而且沒裝也能跑 |
+| 網頁依賴 fleet 的 `localStorage` 鍵、`/api/v1/me` 與首頁連結 | 已解決：都由宿主經 `/info` 提供 |
+| core 讀 remote 設定來回報功能清單 | 已解決：由掛載的地方提供 |
+| 測試只經由 fleet 測 pc_remote | 已解決：`tests/test_remote_standalone.py` 完全不匯入 fleet（共用的 `conftest.py` 仍會匯入 fleet，拆 repo 時這個檔要帶著自己的 conftest） |
+| 共用一份 `pyproject.toml`、同一個 wheel | **還沒拆**。兩個套件放在同一個發行檔裡，`fleet` 與 `pc-remote` 兩個指令一起安裝 |
+
+打包這一步刻意沒有做成「選用的 extra」，因為它不會帶來實際的分離：`psutil` 不只 pc_remote 用，fleet 的探索（`net/discovery.py`）也用，只有 `pillow`（截圖）是 pc_remote 獨有；而且兩個套件在同一個 wheel 裡，extra 只能少裝一個 `pillow`，不能少裝 `pc_remote` 本身，卻要多維護一個「預設安裝要包含自己的 extra」的寫法，並動到安裝程式、Docker 映像與 PyInstaller 建置。真正要拆的時候要做的是：
+
+1. 把 `src/pc_remote/` 與 `tests/test_remote_standalone.py`、`test_remote_status.py`、`test_fix_clipboard.py` 搬到新的 repo，給它自己的 `pyproject.toml`（依賴：`fastapi`、`uvicorn`、`pydantic`、`psutil`、`pillow`；指令 `pc-remote`）。
+2. 這個 repo 的 `pyproject.toml` 拿掉 `pillow` 與 `pc-remote` 指令、`packages` 拿掉 `src/pc_remote`，並把 `pc-remote` 列為選用依賴（例如 `a2a-fleet[remote]`）；安裝程式與 `packaging/build.py`（`--collect-data pc_remote`）、`packaging/fleet_entry.py` 改成裝或打包那個選用依賴。
+3. `tests/test_remote.py`（內嵌測試）留在這裡，沒裝 pc_remote 時略過。
 
 功能（除了 `status`，其他預設關閉，要在設定檔的 `[remote] features` 逐項打開）：
 
@@ -758,7 +780,7 @@ flowchart LR
 | 遠端文字只用文字節點 | 任務 log 與 agent 訊息是不可信輸入，絕不經過 `innerHTML` |
 | 確認用「再點一次」而不是對話框 | 手機與電腦都順，且不依賴瀏覽器的 `confirm()` |
 | 配對卡是長壽命元素 | 頁面每 10 秒重畫時，不會洗掉正在顯示的配對碼或輸入到一半的內容 |
-| Token 存 `localStorage` | 每個節點是獨立 origin；`401` 時自動清除。兩個 UI 在同一節點時共用登入 |
+| Token 存 `localStorage` | 每個節點是獨立 origin；`401` 時自動清除。兩個 UI 在同一節點時共用登入：PC Remote 從 `/info` 得知宿主用的鍵並記住它的名稱（所以每個瀏覽器第一次開 `/remote/` 要登入一次） |
 
 路由：
 
@@ -872,6 +894,7 @@ PC Remote（/remote/）：Status／Controls／Clipboard／Files／Screen
 | 新的 harness 當發話方 | 接 MCP；在 `cli/setup.py` 的 `harness_commands` 加一行就能用 `fleet connect` | — |
 | 新的聊天指令 | 在 `ChatBot`（或某個平台的子類別）加一個 `cmd_<動詞>` 方法 | — |
 | 新的記憶庫 | `@register_provider("kind")` | `[[memory]] kind = "..."` |
+| 新的儲存後端（PostgreSQL…） | 寫一個具備 `Store` 介面每個方法的類別，用 `@register_store("kind")` 註冊一個「拿設定、回傳實例」的函式 | `[store] kind = "..."` |
 | 新的聊天平台（WhatsApp、Teams…） | 繼承 `ChatBot`，`@register_bot("kind")`，實作 send 與收事件的方法 | `[notifiers.<name>] kind = "..."` |
 | 新的單向通知管道 | `@register_notifier("kind")` | `[notifiers.<name>] kind = "..."` |
 | 請求的額外條件（配額、時段…） | 在 `setup(ctx)` 裡 `ctx.service.admission_checks.append(check)`；拒絕就丟 `PolicyError` | `[plugin_settings."<模組名>"]` |
@@ -883,7 +906,7 @@ PC Remote（/remote/）：Status／Controls／Clipboard／Files／Screen
 | 新的入口（語音、原生 App） | 呼叫 REST 或 MCP | — |
 | 新的 UI 頁面 | 在 `views/` 加一個模組並加進 `ROUTES` | — |
 | pc_remote 的新功能或新平台 | 在 `system.py` 加一個函式、在 `api.py` 加一個端點 | `[remote] features` |
-| 把 pc_remote 嵌進別的程式 | 實作 `Host(require, audit)` 並呼叫 `build_router` | — |
+| 把 pc_remote 嵌進別的程式 | 實作 `Host(require, audit, token_key, home)` 並呼叫 `build_router` | — |
 
 範例：把任何有非互動模式的 CLI 設成回答方（不必寫程式）
 
@@ -960,7 +983,7 @@ def setup(ctx):
 | 委派 agent 而不是遠端 shell | 主 agent 只收摘要，context 不會被 log 塞滿 | 每次委派是兩份 token（巢狀） |
 | 全部非同步、短暫等待 | 避開 MCP tool timeout | 呼叫方要處理「還在跑，再問一次」 |
 | 對話建立在任務之上 | 治理只做一次；對話的每一輪都可審批、可稽核 | 每一輪要啟動一次 agent 程序，比常駐 session 慢 |
-| SQLite 單檔 | 零維運；任務與對話是 JSON 文件，加欄位免 migration | 單節點寫入；雲端多副本要換後端 |
+| SQLite 單檔 | 零維運；任務與對話是 JSON 文件，加欄位免 migration | 單節點寫入；雲端多副本要換後端（介面與註冊表已備好，後端還沒寫） |
 | 設定檔與狀態檔分開 | 配對不會破壞你手寫的設定 | 要看兩個檔才知道完整狀態（`fleet nodes` 可查） |
 | 服務本身用 HTTP | 內網由 ZeroTier 加密，省去憑證管理 | 不可直接對外；雲端 hub 要放在 TLS 後面 |
 | 探索用逐一詢問 | 不需要目錄服務，沒有東西離開你的網路 | /24 約需數秒；只適用有子網的 overlay |

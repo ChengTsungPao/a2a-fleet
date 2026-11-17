@@ -8,8 +8,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import system
@@ -23,10 +24,37 @@ class Host:
     require(permission): "view" or "control". Returns the caller's name or
         raises PermissionError.
     audit(actor, action, detail): record a state-changing operation.
+    token_key: the localStorage key the web page keeps its token under. A host
+        with a page of its own on the same origin names that page's key, so one
+        sign-in serves both.
+    home: a link back to the host's own page, as {"label": ..., "href": ...}.
+
+    The page learns the last two from `host.json` before anyone signs in (see
+    `mount_page`) and who is calling from `/info`, so it never has to call the
+    host's API.
     """
 
     require: Callable[[str], str]
     audit: Callable[[str, str, dict[str, Any]], None] = lambda actor, action, detail: None
+    token_key: str = "pc_remote.token"
+    home: dict[str, str] | None = None
+
+
+WEB_DIR = Path(__file__).parent / "web"
+
+
+def mount_page(app: FastAPI, host: Host, path: str = "/remote") -> None:
+    """Serve the web page, and `host.json` beside it.
+
+    The page must know which localStorage key holds the token before it can make
+    an authenticated call, so these two host settings are served without one.
+    They are names and a link, never data about the computer.
+    """
+    @app.get(f"{path}/host.json", include_in_schema=False)
+    async def page_host() -> dict[str, Any]:
+        return {"token_key": host.token_key, "home": host.home}
+
+    app.mount(path, StaticFiles(directory=WEB_DIR, html=True), name="remote")
 
 
 class ClipboardBody(BaseModel):
@@ -58,10 +86,19 @@ def build_router(cfg: RemoteConfig, host: Host, prefix: str = "/api/v1/remote") 
         except RuntimeError as e:
             raise HTTPException(503, str(e)) from e
 
+    def may(permission: str) -> bool:
+        try:
+            host.require(permission)
+        except PermissionError:
+            return False
+        return True
+
     @r.get("/info")
     def info() -> dict[str, Any]:
-        host.require("view")
+        name = host.require("view")
         return {"hostname": platform.node(), "platform": platform.system(),
+                "caller": {"name": name, "role": "control" if may("control") else "view"},
+                "token_key": host.token_key, "home": host.home,
                 "features": [f for f in FEATURES if cfg.has(f)],
                 "actions": sorted(cfg.actions) if cfg.has("actions") else [],
                 "power": [p for p in POWER_ACTIONS if p in cfg.power] if cfg.has("power") else [],

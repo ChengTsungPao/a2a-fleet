@@ -86,6 +86,7 @@ class Task(BaseModel):
     exit_code: int | None = None
     summary: str | None = None
     session_id: str | None = None
+    cost_usd: float | None = None  # model cost, when the agent reports one; what usage metering sums
     error: str | None = None
     policy_rule: str | None = None
     approval: Approval | None = None

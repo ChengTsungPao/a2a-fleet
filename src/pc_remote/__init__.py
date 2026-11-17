@@ -7,7 +7,7 @@ so it can be embedded in the fleet daemon or run on its own
 (`pc-remote serve`), and later be split into its own repository or wrapped by
 a native app that talks to the same API.
 """
-from .api import Host, build_router
+from .api import Host, build_router, mount_page
 from .config import RemoteConfig
 
-__all__ = ["Host", "RemoteConfig", "build_router"]
+__all__ = ["Host", "RemoteConfig", "build_router", "mount_page"]

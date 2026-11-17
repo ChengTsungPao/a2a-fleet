@@ -19,11 +19,25 @@ function h(tag, attrs = {}, ...kids) {
 }
 const fill = (el, ...kids) => el.replaceChildren(...clean(kids));
 
-// The token key is shared with the Fleet UI when both are served by one daemon.
-const token = {
-  get() { try { return localStorage.getItem("fleet.token") || ""; } catch { return ""; } },
-  set(v) { try { v ? localStorage.setItem("fleet.token", v) : localStorage.removeItem("fleet.token"); } catch {} },
+const saved = {
+  get(k) { try { return localStorage.getItem(k) || ""; } catch { return ""; } },
+  set(k, v) { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} },
 };
+// The host names the localStorage key that holds the token. When this page is embedded
+// in another app, that is the app's own key, so one sign-in serves both. The name is
+// needed before the first authenticated call: it comes from host.json (no token needed)
+// and is remembered here in case that file cannot be fetched.
+const KEY_NAME = "pc_remote.token_key";
+let tokenKey = saved.get(KEY_NAME) || "pc_remote.token";
+const token = { get: () => saved.get(tokenKey), set: (v) => saved.set(tokenKey, v) };
+function useTokenKey(key) {
+  if (!key || key === tokenKey) return;
+  const current = token.get();
+  token.set("");
+  tokenKey = key;
+  saved.set(KEY_NAME, key);
+  if (current) token.set(current);  // carry a token over; never erase the one the host already keeps there
+}
 
 // After a few requests in a row cannot reach the computer, say so; the next answer clears it.
 let failures = 0;
@@ -118,13 +132,21 @@ function every(ms, fn) {
 async function route() {
   gen++; timers.forEach(clearTimeout); timers = [];
   const view = $("#view"), mine = gen;
-  if (!token.get()) { $("#tabs").hidden = $("#signout").hidden = true; return fill(view, loginView()); }
+  if (!token.get()) {
+    $("#tabs").hidden = $("#signout").hidden = $("#home").hidden = true;
+    $("#caller").textContent = "";
+    return fill(view, loginView());
+  }
   try {
     if (!info) info = await call("/info");
   } catch (e) { return fill(view, h("div", { class: "banner bad" }, e.message)); }
+  useTokenKey(info.token_key);
   $("#host").textContent = info.hostname;
+  $("#caller").textContent = info.caller?.name || "";
   $("#signout").hidden = false;
-  fetch("/api/v1/me", { headers: { Authorization: "Bearer " + token.get() } }).then((r) => { $("#fleet-link").hidden = !r.ok; }).catch(() => {});
+  const home = $("#home"), href = info.home?.href || "";
+  home.hidden = !/^(\/|https?:\/\/)/.test(href);  // a link to a page, never a javascript: URL
+  if (!home.hidden) { home.href = href; home.textContent = info.home.label || "Home"; }
   const tabs = TABS.filter(([, , , on]) => on(info));
   const name = tabs.some(([n]) => n === location.hash.slice(1)) ? location.hash.slice(1) : tabs[0]?.[0];
   $("#tabs").hidden = tabs.length < 2;
@@ -251,4 +273,7 @@ const VIEWS = {
 
 $("#signout").onclick = () => { token.set(""); info = null; route(); };
 window.addEventListener("hashchange", route);
-route();
+(async () => {
+  try { const r = await fetch("host.json"); if (r.ok) useTokenKey((await r.json()).token_key); } catch {}
+  route();
+})();
