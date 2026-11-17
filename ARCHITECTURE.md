@@ -322,7 +322,7 @@ src/a2a_fleet/
     store.py          儲存介面 Store、工廠 open_store 與 SQLite 後端：任務、對話、雜湊鏈稽核、用量彙總
     memory.py         memory_ref 解析與 provider 註冊表
     notify.py         推播：webhook，以及交給它的 notifier（bot 就是這樣進來的）
-  bots/             聊天機器人：ChatBot 樣板 + telegram、line、slack、discord（在 core 之上，由 app 掛上）
+  bots/             聊天機器人：ChatBot 樣板 + telegram、line、slack、discord，以及 webhook 路由（在 core 之上，由 app 掛上）
   pool/             選用：每人用量配額（只有設定了才會掛上去）
   plugins.py        外掛的約定：setup(ctx)、PluginContext、匯入 plugins 列的模組
   agents/           agent adapter：claude、codex、antigravity、command、action
@@ -517,7 +517,7 @@ stateDiagram-v2
 | 白名單：只有 `allow`（預設是 `chat_id`）裡的人能決定 | `reply(incoming, text)`：回覆一次按壓或指令 |
 | 以 `<平台>:<notifier 名稱>` 的身分做決定並寫入稽核 | 輪詢型：`fetch()` 回傳新事件 |
 | 文字指令，一個指令一個方法（`cmd_<動詞>`）：審批（`pending`、`approve`、`reject`）與派工（`menu`、`do`、`run`、`status`、`agents`） | Webhook 型：`verify()` 驗簽章、`parse()` 解析事件 |
-| 輪詢迴圈、webhook 進入點（`/bots/<name>/webhook`） | |
+| 輪詢迴圈、webhook 進入點（`/bots/<name>/webhook`，由 `bots.setup(ctx)` 用 `ctx.add_router` 掛上；不在 `/api/` 下所以不需要 token，憑證是平台的簽章） | |
 
 ```mermaid
 flowchart LR
@@ -901,7 +901,7 @@ PC Remote（/remote/）：Status／Controls／Clipboard／Files／Screen
 | `on_startup(fn)`、`on_shutdown(fn)` | 節點啟動後、停止前各呼叫一次（一般函式或 async 函式皆可；停止時後登記的先跑） |
 | `settings` | 這個外掛自己的設定表：`[plugin_settings."<模組名>"]`，沒寫就是空的 |
 
-內建的選用功能走同一條路：`pool.setup(ctx)`（`pool/__init__.py`，最短的參考範例）與 `bots.setup(ctx)`。`app.py` 不為它們各寫一段。
+內建的選用功能走同一條路：`pool.setup(ctx)`（`pool/__init__.py`，最短的參考範例）與 `bots.setup(ctx)`（連 webhook 路由也是它自己掛的）。`app.py` 不為它們各寫一段，`core` 也不替它們保留欄位。
 
 
 | 想加什麼 | 怎麼加 | 設定 |

@@ -71,10 +71,6 @@ class FleetService:
         self.policy = PolicyEngine(cfg)
         self.memory = MemoryResolver(cfg.memory)
         self.notify = NotificationHub(cfg)
-        # Chat bots by notifier name. Core neither builds nor uses them: whoever
-        # assembles the node puts them here (bots.attach) and the webhook route
-        # looks them up.
-        self.bots: dict[str, Any] = {}
         self.adapters = load_adapters(cfg.agents)
         # Extra conditions a request must meet, added by optional features. Each is
         # called with (packet, caller) and refuses by raising PolicyError (or another
