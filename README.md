@@ -511,7 +511,11 @@ summary_max_chars = 4000
 retention_days = 30
 conversation_node_wait_s = 3600         # 對話等待離線節點的上限
 default_callbacks = ["phone"]
-plugins = []
+plugins = []                            # 啟動時匯入的模組，例如 ["my_pkg.my_plugin"]（見 ARCHITECTURE.md 第 12 節）
+
+# 每個外掛自己的設定表，交給它的 setup(ctx) 當 ctx.settings；鍵是模組名，內容由外掛決定
+# [plugin_settings."my_pkg.my_plugin"]
+# key = "value"
 
 [auth]
 allow_self_approval = false
@@ -728,6 +732,7 @@ CI（`.github/workflows/ci.yml`）在 Linux、Windows、macOS 上跑 lint 與全
 | `test_remote_status.py` | 狀態頁不等待程序排行、CPU 佔比的算法、取樣失敗時保留上一次結果 |
 | `test_bots.py` | bot 樣板的共用規則、各平台的送出內容與簽章驗證、webhook 路由、新增平台的範例 |
 | `test_units.py` | adapter 解析、政策比對、記憶來源、狀態檔、探索、外掛 |
+| `test_plugins.py` | 外掛的 `setup(ctx)`：加路由、加請求條件、啟動與停止掛點、讀自己的設定表；沒有 `setup` 的外掛只註冊種類 |
 | `test_review_fixes.py` | 每個在 review 中找到的缺陷各一個回歸測試 |
 | `test_handoff.py` | 雲 → 地 → 雲的交接；地端離線時等待、回來後接續、逾時放棄 |
 | `test_architecture.py` | 讀每個 import，檢查分層方向；`pc_remote` 不依賴 fleet，fleet 只有 `app.py` 認得 `pc_remote` |

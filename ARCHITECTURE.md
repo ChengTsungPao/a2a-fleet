@@ -144,11 +144,12 @@ flowchart TB
     FLEET["fleet.py<br/>節點路由、自動派工"]
     SVC["service.py<br/>提交、審批、佇列、執行"]
   end
+  BOT["bots/<br/>telegram、line、slack、discord"]
   subgraph Plugins["可替換的部分（各有註冊表）"]
     TR["transports.py · link.py<br/>http、mailbox"]
     AD["agents/<br/>claude、codex、antigravity、command、action"]
     MEMR["memory.py"]
-    NOT["notify.py · bots/<br/>telegram、line、slack、discord"]
+    NOT["notify.py<br/>webhook、交給它的 notifier"]
     POL["policy.py"]
   end
   ST["store.py<br/>SQLite：任務、對話、稽核鏈"]
@@ -171,6 +172,8 @@ flowchart TB
   SVC --> MEMR
   SVC --> NOT
   SVC --> ST
+  BOT -- "決定、派工" --> SVC
+  BOT -- "登記收通知" --> NOT
 ```
 
 三個貫穿全體的設計決定：
@@ -316,10 +319,11 @@ src/a2a_fleet/
     policy.py         硬限制與政策規則
     store.py          儲存介面 Store、工廠 open_store 與 SQLite 後端：任務、對話、雜湊鏈稽核、用量彙總
     memory.py         memory_ref 解析與 provider 註冊表
-    notify.py         推播：交給 bot 或 webhook
+    notify.py         推播：webhook，以及交給它的 notifier（bot 就是這樣進來的）
+  bots/             聊天機器人：ChatBot 樣板 + telegram、line、slack、discord（在 core 之上，由 app 掛上）
   pool/             選用：每人用量配額（只有設定了才會掛上去）
+  plugins.py        外掛的約定：setup(ctx)、PluginContext、匯入 plugins 列的模組
   agents/           agent adapter：claude、codex、antigravity、command、action
-  bots/             聊天機器人：ChatBot 樣板 + telegram、line、slack、discord
   auth.py           token → Principal（角色、scope）
   config.py         fleet.toml 的 schema 與範本；載入時合併 managed.toml（`[remote]` 只當成一般資料，不匯入 pc_remote）
   state.py          程式管理的狀態檔：managed.toml、admin.token
@@ -335,10 +339,14 @@ flowchart TB
   ENTRY --> CONV["conversations/"]
   CONV --> NET["net/"]
   NET --> CORE["core/"]
-  CORE --> PLUG["agents/ · bots/"]
+  CORE --> PLUG["agents/"]
   PLUG --> BASE["auth · config · state · models"]
+  APP -- "setup(ctx)" --> OPT["bots/ · pool/ · 設定檔的 plugins"]
+  OPT --> CORE
   APP -.-> PCR["pc_remote（獨立）"]
 ```
+
+`bots` 與 `pool` 不在主線上：`core` 不匯入它們，只有 `app` 認識它們，並用和外掛相同的 `setup(ctx)` 把它們掛到節點上（見第 12 節）。聊天機器人會呼叫 `service.submit` / `service.decide`，所以它在 `core` 之上；`core` 只提供 `NotificationHub.add(name, notify)` 讓人把 notifier 交給它，沒有 `bots` 套件也能執行。
 
 這個方向由 `tests/test_architecture.py` 把關：它讀每個檔案的 import，對照允許的依賴表，有人加了反向依賴 CI 就會失敗。`pc_remote` 只有 `app.py` 可以匯入，而且是在掛載時才匯入：沒裝這個套件，節點照常運作。要找某個功能，先看功能地圖的區塊，再進對應的資料夾。
 
@@ -863,7 +871,22 @@ PC Remote（/remote/）：Status／Controls／Clipboard／Files／Screen
 
 ## 12. 擴充點
 
-所有擴充都是「註冊表 + 設定檔的一個欄位」。自己的模組列在設定檔的 `plugins`，啟動時匯入：
+擴充分兩種，都寫在自己的模組裡，模組列在設定檔的 `plugins`：
+
+1. **註冊一個新的種類**（下表多數項目）：「註冊表 + 設定檔的一個欄位」。模組在啟動時被匯入，匯入就完成註冊。
+2. **掛到執行中的節點上**：模組另外定義 `setup(ctx)`，`app` 在節點組好、開始服務前呼叫一次。
+
+`ctx`（`a2a_fleet.plugins.PluginContext`）裡有：
+
+| 欄位 | 用途 |
+|---|---|
+| `cfg`、`service`、`fleet`、`conversations` | 設定、本機節點（任務、`store.audit`、`notify`、`admission_checks`）、含 peer 的 fleet、對話 |
+| `add_router(router)` | 加 REST 路由。路由在節點的 bearer token 檢查之後；scope 要在路由裡自己用 `caller().require(...)` 檢查 |
+| `on_startup(fn)`、`on_shutdown(fn)` | 節點啟動後、停止前各呼叫一次（一般函式或 async 函式皆可；停止時後登記的先跑） |
+| `settings` | 這個外掛自己的設定表：`[plugin_settings."<模組名>"]`，沒寫就是空的 |
+
+內建的選用功能走同一條路：`pool.setup(ctx)`（`pool/__init__.py`，最短的參考範例）與 `bots.setup(ctx)`。`app.py` 不為它們各寫一段。
+
 
 | 想加什麼 | 怎麼加 | 設定 |
 |---|---|---|
@@ -874,10 +897,12 @@ PC Remote（/remote/）：Status／Controls／Clipboard／Files／Screen
 | 新的儲存後端（PostgreSQL…） | 寫一個具備 `Store` 介面每個方法的類別，用 `@register_store("kind")` 註冊一個「拿設定、回傳實例」的函式 | `[store] kind = "..."` |
 | 新的聊天平台（WhatsApp、Teams…） | 繼承 `ChatBot`，`@register_bot("kind")`，實作 send 與收事件的方法 | `[notifiers.<name>] kind = "..."` |
 | 新的單向通知管道 | `@register_notifier("kind")` | `[notifiers.<name>] kind = "..."` |
+| 請求的額外條件（配額、時段…） | 在 `setup(ctx)` 裡 `ctx.service.admission_checks.append(check)`；拒絕就丟 `PolicyError` | `[plugin_settings."<模組名>"]` |
+| 自己的 REST 路由、背景工作 | 在 `setup(ctx)` 裡 `ctx.add_router(...)`、`ctx.on_startup(...)` / `ctx.on_shutdown(...)` | `[plugin_settings."<模組名>"]` |
 | 新的節點傳輸（SQS、MQTT） | 繼承 `PeerTransport`，`@register_transport("kind")` | `[[peers]] transport = "..."` |
 | 新的對話回合策略（主持人點名） | `@register_strategy("name")` | 對話的 `strategy` |
 | 新的探索方式（Tailscale、mDNS） | 在 `net/discovery.py` 加一個回傳位址清單的函式 | — |
-| 新的 REST 領域 | 在 `entry/api/` 加一個有 `routes(r, ...)` 的模組，並在 `__init__.py` 呼叫 | — |
+| 核心的新 REST 領域 | 在 `entry/api/` 加一個有 `routes(r, ...)` 的模組，並在 `__init__.py` 呼叫 | — |
 | 新的入口（語音、原生 App） | 呼叫 REST 或 MCP | — |
 | 新的 UI 頁面 | 在 `views/` 加一個模組並加進 `ROUTES` | — |
 | pc_remote 的新功能或新平台 | 在 `system.py` 加一個函式、在 `api.py` 加一個端點 | `[remote] features` |
@@ -909,6 +934,46 @@ class MyAgentAdapter(AgentAdapter):
 @register_strategy("last_first")
 def last_first(conv):
     return conv.participants[-1 - conv.turn % len(conv.participants)]
+```
+
+範例：掛到節點上的外掛，用自己的設定表（`tests/test_plugins.py` 有同樣的例子在跑）
+
+```toml
+plugins = ["my_pkg.office_hours"]
+
+[plugin_settings."my_pkg.office_hours"]
+open = 9
+close = 18
+```
+
+```python
+# my_pkg/office_hours.py
+import time
+
+from fastapi import APIRouter
+
+from a2a_fleet.auth import caller
+from a2a_fleet.core.policy import PolicyError
+
+
+def setup(ctx):
+    open_, close = ctx.settings.get("open", 9), ctx.settings.get("close", 18)
+
+    def office_hours_only(packet, who):          # 一個請求的額外條件
+        if not open_ <= time.localtime().tm_hour < close:
+            raise PolicyError(f"this node only takes work between {open_}:00 and {close}:00")
+
+    ctx.service.admission_checks.append(office_hours_only)
+
+    router = APIRouter(prefix="/api/v1/office-hours")
+
+    @router.get("")
+    async def hours():
+        caller().require("read")
+        return {"open": open_, "close": close}
+
+    ctx.add_router(router)
+    ctx.on_startup(lambda: ctx.service.store.audit("system", "office_hours.enabled", None, open=open_, close=close))
 ```
 
 ## 13. 設計決定與已知限制

@@ -18,7 +18,8 @@ def H(token):
 
 
 # Reachable without a token. Everything else must answer 401 first.
-PUBLIC = {("GET", "/healthz"), ("GET", "/pair/hello"), ("POST", "/pair/claim"), ("POST", "/bots/{name}/webhook")}
+PUBLIC = {("GET", "/healthz"), ("GET", "/pair/hello"), ("POST", "/pair/claim"), ("POST", "/bots/{name}/webhook"),
+          ("GET", "/remote/host.json")}  # the remote page's own settings: a key name and a link, no data
 UI = {"/", "/static", "/remote", "/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}  # pages, no data
 
 # Admin only: an operator is refused.

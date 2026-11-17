@@ -2,6 +2,9 @@
 
 import { ACTIVE, ago, api, can, confirmButton, dur, every, fill, guard, h, hasArmed, meta, nodes, option, pill, prefs, taskHref, tasksAcross, toast } from "../lib.js";
 
+// What the run cost, for any harness; tasks stored before cost_usd existed kept it in meta.
+const cost = (t) => t.cost_usd ?? t.meta?.total_cost_usd ?? null;
+
 const STATUSES = ["running", "queued", "pending_approval", "succeeded", "failed", "cancelled", "rejected", "timed_out", "expired", "interrupted"];
 
 export function taskCard(t) {
@@ -101,7 +104,7 @@ function detailsList(t, open) {
   const rows = [["Task", t.id], ["Workdir", t.workdir], ["Session", t.session_id], ["Exit code", t.exit_code], ["Policy rule", t.policy_rule],
     ["Memory", p.memory_ref.join(", ")], ["Resumed from", p.resume_session], ["Conversation", p.labels?.conversation],
     ["Approval", t.approval && `${t.approval.decision} by ${t.approval.decided_by}${t.approval.reason ? " — " + t.approval.reason : ""}`],
-    ["Cost", t.meta.total_cost_usd != null ? "$" + t.meta.total_cost_usd.toFixed(4) : null]];
+    ["Cost", cost(t) != null ? "$" + cost(t).toFixed(4) : null]];
   return h("details", { open }, h("summary", {}, "Details"), h("dl", { class: "kv card", style: "margin-top:8px" },
     rows.filter(([, v]) => v != null && v !== "").flatMap(([k, v]) => [h("dt", {}, k), h("dd", { class: "mono" }, String(v))])));
 }
@@ -116,7 +119,7 @@ async function detailView(render, [id, node]) {
     const t = await api(`/tasks/${id}`, { params: { node } });
     // Rebuild the summary only when something it shows changed (the run time is updated in
     // place), and never while a "tap again to confirm" button is waiting for its second tap.
-    const key = JSON.stringify([t.status, t.error, t.summary, t.session_id, t.exit_code, t.approval, t.meta?.total_cost_usd, ago(t.created_at)]);
+    const key = JSON.stringify([t.status, t.error, t.summary, t.session_id, t.exit_code, t.approval, cost(t), ago(t.created_at)]);
     if (key === lastKey || hasArmed(head)) {
       if (durEl) durEl.textContent = dur(t) || "";
     } else {

@@ -26,15 +26,16 @@ src/a2a_fleet/
   net/            節點路由、傳輸、反向通道、探索、配對
   core/           任務、子程序、政策、儲存、記憶、通知
   agents/         agent adapter（一種 harness 一個類別）
-  bots/           聊天機器人：ChatBot 樣板 + 各平台
+  bots/           聊天機器人：ChatBot 樣板 + 各平台（由 app 掛上，core 不認識它）
   pool/           選用：每人用量配額（設定了 [pool.quotas] 才掛上去）
+  plugins.py      外掛的約定：setup(ctx) 與 PluginContext
   auth.py config.py state.py models.py
   web/            Fleet UI（免 build 的 ES module）
 src/pc_remote/    電腦控制，獨立套件
 tests/  deploy/  docs/img/  install.ps1  install.sh
 ```
 
-依賴方向只有一個：`cli` → `app` → `entry` → `conversations` → `net` → `core` → `agents`、`bots` → `auth`、`config`、`state`、`models`。選用的 `pool`（用量配額）在旁邊：只有 `app` 匯入它，它只依賴 `core`、`auth`、`config`、`models`。**`tests/test_architecture.py` 會讀每個 import 檢查這個方向**；它失敗時，不是把依賴改對，就是連同 `ARCHITECTURE.md` 一起更新允許表，不要只改測試。
+依賴方向只有一個：`cli` → `app` → `entry` → `conversations` → `net` → `core` → `agents` → `auth`、`config`、`state`、`models`。`bots`（聊天機器人）與選用的 `pool`（用量配額）在主線旁邊、`core` 之上：只有 `app` 匯入它們，它們只依賴 `core`、`auth`、`config`、`models`，`core` 不匯入它們。兩者和設定檔 `plugins` 列的模組用同一個掛點：`app` 呼叫它們的 `setup(ctx)`（約定寫在 `plugins.py`）。**`tests/test_architecture.py` 會讀每個 import 檢查這個方向**；它失敗時，不是把依賴改對，就是連同 `ARCHITECTURE.md` 一起更新允許表，不要只改測試。
 
 要加東西先看 ARCHITECTURE.md 的「擴充點」：多數擴充是「繼承一個類別或註冊一個函式」，不需要改核心。功能之間要能獨立運作（見 ARCHITECTURE.md §2.3）：本機之間的使用不可以依賴雲端。
 
@@ -46,7 +47,7 @@ tests/  deploy/  docs/img/  install.ps1  install.sh
 4. **Prompt 與使用者文字只走 stdin，不上命令列**。命令列只放固定旗標。
 5. **前端絕不用 `innerHTML` 放遠端文字**。任務 log 與 agent 訊息是不可信輸入。
 6. **審批不開放給 agent**。MCP 不提供審批工具；審批只來自 UI、CLI、REST、聊天機器人。
-7. **不需要 token 的端點只有**：`/healthz`、`/pair/hello`、`/pair/claim`、`/bots/<name>/webhook`。新增這類端點前先想清楚它用什麼當憑證。
+7. **不需要 token 的端點只有**：`/healthz`、`/pair/hello`、`/pair/claim`、`/bots/<name>/webhook`，以及 `/remote/host.json`（遙控頁面自己的設定：token 存放的鍵名與回首頁的連結，不含任何資料）。新增這類端點前先想清楚它用什麼當憑證。
 8. **Token 只存雜湊**；密鑰放環境變數或 `managed.toml`，不寫進 `fleet.toml`、不進 git。
 9. **會改變狀態的操作都要寫稽核**（`store.audit`），而且稽核只增不改。
 10. **服務預設不綁 `0.0.0.0`**。

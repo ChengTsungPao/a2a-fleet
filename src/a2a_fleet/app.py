@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -12,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import __version__, pool
+from . import __version__, bots, plugins, pool
 from .auth import Authenticator, AuthMiddleware, caller
 from .config import Config
 from .conversations import ConversationManager
@@ -73,11 +75,19 @@ def _mount_remote(app: FastAPI, cfg: Config, service: FleetService) -> None:
                           token_key="fleet.token",  # the Fleet UI's key: signed in there is signed in here
                           home={"label": "Fleet", "href": "/"})
     app.include_router(pc_remote.build_router(settings, host))
-    app.mount("/remote", StaticFiles(directory=Path(pc_remote.__file__).parent / "web", html=True), name="remote")
+    pc_remote.mount_page(app, host)
     service.remote_features = list(settings.features)
 
 
+async def _run(hooks: list[plugins.Hook]) -> None:
+    for hook in hooks:
+        result = hook()
+        if inspect.isawaitable(result):
+            await result
+
+
 def create_app(cfg: Config, link_http: httpx.AsyncClient | None = None) -> FleetApp:
+    plugin_modules = plugins.load(cfg)  # first: the parts built below look up the kinds these register
     service = FleetService(cfg)
     fleet = Fleet(cfg, service)
     conversations = ConversationManager(fleet)
@@ -90,14 +100,18 @@ def create_app(cfg: Config, link_http: httpx.AsyncClient | None = None) -> Fleet
         stateless_http=True, json_response=True,
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
     links: list[LinkClient] = []
+    startup: list[plugins.Hook] = []  # filled by optional features and plugins, below
+    shutdown: list[plugins.Hook] = []
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         service.start()
         conversations.resume_all()
+        await _run(startup)
         link_tasks = [asyncio.create_task(link.run()) for link in links]
         async with mcp.session_manager.run():
             yield
+        await _run(shutdown[::-1])
         for t in link_tasks:
             t.cancel()
         for link in links:
@@ -121,11 +135,19 @@ def create_app(cfg: Config, link_http: httpx.AsyncClient | None = None) -> Fleet
     app.add_exception_handler(ValueError, _err(422))
     app.add_exception_handler(PeerError, _err(502))
 
-    quotas = pool.enable(cfg, service)  # None unless [pool.quotas] is configured
     app.include_router(build_router(fleet, conversations, pairing))
-    app.include_router(pool.build_router(quotas))
     app.include_router(build_public_router(pairing, fleet))
     _mount_remote(app, cfg, service)
+
+    # Optional features and the user's plugins attach the same way: setup(ctx).
+    ctx = plugins.PluginContext(cfg=cfg, service=service, fleet=fleet, conversations=conversations,
+                                add_router=app.include_router,
+                                on_startup=startup.append, on_shutdown=shutdown.append)
+    bots.setup(ctx)
+    pool.setup(ctx)
+    for name, module in plugin_modules.items():
+        if hasattr(module, "setup"):  # without one, importing it (registering kinds) is all it does
+            module.setup(replace(ctx, settings=cfg.plugin_settings.get(name, {})))
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> dict[str, str]:

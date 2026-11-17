@@ -43,6 +43,8 @@ def test_info_and_status(client):
     assert "top_processes" in s and "top_processes_age_s" in s  # the ranking itself is measured in the background
     assert client.get(f"{R}/status").status_code == 401
     assert client.get("/remote/").status_code == 200  # the page itself holds no data
+    # signed in to the Fleet UI is signed in here: the page is told the Fleet's key before any token
+    assert client.get("/remote/host.json").json() == {"token_key": "fleet.token", "home": {"label": "Fleet", "href": "/"}}
 
 
 def test_the_fleet_tells_the_page_who_is_calling_and_where_its_token_lives(client):

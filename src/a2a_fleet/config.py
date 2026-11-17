@@ -177,10 +177,12 @@ class Config(BaseModel):
     # How long a conversation keeps retrying a participant whose node is offline.
     conversation_node_wait_s: int = 3600
 
-    # Modules imported at startup; they register agents, memory providers,
-    # notifiers or transports through the public registries.
+    # Modules imported at startup (see plugins.py). Importing one registers its
+    # agents, memory providers, notifiers or transports; its `setup(ctx)`, if it
+    # has one, attaches it to the running node.
     plugins: list[str] = []
-    extra: dict[str, Any] = Field(default_factory=dict)  # free-form, for plugins
+    # module name -> that plugin's own settings, handed to its setup as ctx.settings
+    plugin_settings: dict[str, dict[str, Any]] = {}
     # Where pairing stores what it learns (managed.toml beside the config). Set by
     # load_config; None means "keep it in memory only" (tests, embedded use).
     state_file: Path | None = Field(None, exclude=True)

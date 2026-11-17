@@ -23,9 +23,10 @@ const saved = {
   get(k) { try { return localStorage.getItem(k) || ""; } catch { return ""; } },
   set(k, v) { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} },
 };
-// The host names the localStorage key that holds the token (info.token_key). When this
-// page is embedded in another app, that is the app's own key, so one sign-in serves both.
-// The name is needed before the first authenticated call, so it is remembered here.
+// The host names the localStorage key that holds the token. When this page is embedded
+// in another app, that is the app's own key, so one sign-in serves both. The name is
+// needed before the first authenticated call: it comes from host.json (no token needed)
+// and is remembered here in case that file cannot be fetched.
 const KEY_NAME = "pc_remote.token_key";
 let tokenKey = saved.get(KEY_NAME) || "pc_remote.token";
 const token = { get: () => saved.get(tokenKey), set: (v) => saved.set(tokenKey, v) };
@@ -35,7 +36,7 @@ function useTokenKey(key) {
   token.set("");
   tokenKey = key;
   saved.set(KEY_NAME, key);
-  token.set(current);
+  if (current) token.set(current);  // carry a token over; never erase the one the host already keeps there
 }
 
 // After a few requests in a row cannot reach the computer, say so; the next answer clears it.
@@ -272,4 +273,7 @@ const VIEWS = {
 
 $("#signout").onclick = () => { token.set(""); info = null; route(); };
 window.addEventListener("hashchange", route);
-route();
+(async () => {
+  try { const r = await fetch("host.json"); if (r.ok) useTokenKey((await r.json()).token_key); } catch {}
+  route();
+})();

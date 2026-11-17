@@ -10,16 +10,13 @@ import logging
 import os
 import sys
 import tomllib
-from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse
-from fastapi.staticfiles import StaticFiles
 
-from .api import Host, build_router
+from .api import Host, build_router, mount_page
 from .config import RemoteConfig
 
-WEB_DIR = Path(__file__).parent / "web"
 log = logging.getLogger("pc_remote")
 
 
@@ -46,7 +43,7 @@ def create_app(cfg: RemoteConfig, token: str) -> FastAPI:
     async def root() -> RedirectResponse:
         return RedirectResponse("/remote/")
 
-    app.mount("/remote", StaticFiles(directory=WEB_DIR, html=True), name="remote")
+    mount_page(app, host)
     return app
 
 

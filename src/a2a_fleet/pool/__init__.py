@@ -1,8 +1,10 @@
 """Sharing a node with other people: per-caller quotas.
 
-Optional. Core does not know this package exists: when `[pool.quotas]` is
-configured, `enable()` adds one admission check to the service, and that is
-the whole integration. Without the configuration nothing here runs.
+Optional. Core does not know this package exists: the app attaches it with
+`setup(ctx)`, the same hook a plugin uses (plugins.py), which makes this the
+reference example of one. When `[pool.quotas]` is configured, `enable()` adds
+one admission check to the service, and that is the whole integration. Without
+the configuration nothing here runs.
 
 This is the first building block of a shared compute pool (docs/POOL.md):
 metering already exists (`/usage`); quotas turn the meter into a limit.
@@ -10,7 +12,7 @@ Pricing, payment and untrusted tenants are deliberately not here.
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter
 
@@ -19,7 +21,15 @@ from ..config import Config
 from ..core.service import FleetService
 from .quota import QuotaCheck
 
-__all__ = ["QuotaCheck", "build_router", "enable"]
+if TYPE_CHECKING:
+    from ..plugins import PluginContext
+
+__all__ = ["QuotaCheck", "build_router", "enable", "setup"]
+
+
+def setup(ctx: PluginContext) -> None:
+    """Attach to a node: the quota check if any quota is configured, and the route that reports it."""
+    ctx.add_router(build_router(enable(ctx.cfg, ctx.service)))
 
 
 def enable(cfg: Config, service: FleetService) -> QuotaCheck | None:

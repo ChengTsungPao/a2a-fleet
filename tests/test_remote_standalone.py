@@ -27,6 +27,8 @@ def test_every_api_call_needs_the_token(client):
         assert client.get(R + path, headers={"Authorization": "Bearer wrong"}).status_code == 401
         assert client.get(R + path, headers=AUTH).status_code == 200
     assert client.get("/remote/").status_code == 200  # the page itself holds no data
+    # before sign-in the page may learn only where its token is kept
+    assert client.get("/remote/host.json").json() == {"token_key": "pc_remote.token", "home": None}
 
 
 def test_info_tells_the_page_what_it_needs(client):
