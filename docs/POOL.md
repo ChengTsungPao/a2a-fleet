@@ -6,7 +6,7 @@
 
 1. **每一階都能獨立運作**。不想要池子的人完全不受影響：本機之間的使用不需要雲端、帳號或任何池子的程式碼。
 2. **先做信任的人，再做陌生人**。信任程度決定需要多少機制；不要為了最遠的情境把近的情境變複雜。
-3. **池子是加上去的，不是改進去的**。核心只提供一個掛點（`admission_checks`），池子的功能都在 `pool/` 套件裡，沒有設定就不會載入。
+3. **池子是加上去的，不是改進去的**。核心只提供一個掛點（`admission_checks`），池子的功能都在 `pool/` 套件裡，沒有設定就不會載入。它用和外掛相同的方式掛上節點：`app` 呼叫 `pool.setup(ctx)`。
 
 ## 四個階段
 
@@ -41,7 +41,7 @@ flowchart LR
 | 身分跨節點不失真 | `節點>…>發起者`，以發起者計量與判斷 | `auth.py` 的 `originator` |
 | 提供方保有控制權 | 目錄白名單、政策規則、人工審批、稽核鏈 | `core/policy.py`、`core/service.py` |
 | NAT 後的機器也能被派工 | 反向通道（主動連出、長輪詢） | `net/link.py` |
-| 掛上新檢查而不改核心 | `FleetService.admission_checks` | `core/service.py` |
+| 掛上新檢查而不改核心 | `FleetService.admission_checks`；外掛在 `setup(ctx)` 裡加 | `core/service.py`、`plugins.py` |
 
 ## 階段 C 還缺什麼（需要雲端 hub）
 

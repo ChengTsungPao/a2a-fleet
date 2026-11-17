@@ -5,7 +5,6 @@ Transport-agnostic. REST, MCP and the CLI all go through `FleetService`
 """
 from __future__ import annotations
 
-import importlib
 import logging
 import os
 import platform
@@ -18,7 +17,6 @@ from typing import Any, Callable
 from .. import __version__
 from ..agents import load_adapters
 from ..auth import Principal, originator
-from ..bots import build_bots, start_polling
 from ..config import Config
 from ..models import TERMINAL, Approval, ApprovalDecision, DelegationPacket, LogChunk, Task, TaskStatus
 from .memory import MemoryError_, MemoryResolver
@@ -74,15 +72,16 @@ def whole_characters(data: bytes, at_start_of_file: bool, at_end_of_file: bool) 
 class FleetService:
     def __init__(self, cfg: Config):
         self.cfg = cfg
-        for module in cfg.plugins:
-            importlib.import_module(module)
         self.log_dir = Path(cfg.data_dir) / "logs"
         self.log_dir.mkdir(parents=True, exist_ok=True)
         self.store = Store(Path(cfg.data_dir) / "fleet.db")
         self.policy = PolicyEngine(cfg)
         self.memory = MemoryResolver(cfg.memory)
-        self.bots = build_bots(self)  # chat platforms that notify and take approvals
-        self.notify = NotificationHub(cfg, self.bots)
+        self.notify = NotificationHub(cfg)
+        # Chat bots by notifier name. Core neither builds nor uses them: whoever
+        # assembles the node puts them here (bots.attach) and the webhook route
+        # looks them up.
+        self.bots: dict[str, Any] = {}
         self.adapters = load_adapters(cfg.agents)
         # Extra conditions a request must meet, added by optional features. Each is
         # called with (packet, caller) and refuses by raising PolicyError. Core knows
@@ -103,13 +102,10 @@ class FleetService:
         for i in range(self.cfg.max_concurrent_tasks):
             self._spawn(self._worker, f"fleet-worker-{i}")
         self._spawn(self._janitor, "fleet-janitor")
-        start_polling(self.bots)
         self.store.audit("system", "node.started", version=__version__)
 
     def stop(self) -> None:
         self._stop.set()
-        for bot in self.bots.values():
-            bot.stop()
         with self._lock:  # with _claim's check of _stop, no task can start after this
             for ev in list(self._cancel.values()):
                 ev.set()

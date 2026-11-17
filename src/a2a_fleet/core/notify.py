@@ -1,9 +1,10 @@
 """Outbound notifications (push, not long-lived connections).
 
 Phones drop background sockets when locked, so results and approval requests
-are pushed. A notifier is either a chat bot (see bots/: Telegram, LINE, Slack,
-Discord) or a plain function registered here (webhook). Failures are logged
-and never affect the task.
+are pushed. A notifier is either a plain function registered here by kind
+(webhook), or something handed to the hub under a notifier's name with `add`
+(the chat bots in bots/ arrive that way). Failures are logged and never affect
+the task.
 """
 from __future__ import annotations
 
@@ -13,19 +14,17 @@ import json
 import logging
 import os
 import time
-from typing import TYPE_CHECKING, Callable
+from typing import Callable
 
 import httpx
 
 from ..config import Config, NotifierConfig
 from ..models import Task
 
-if TYPE_CHECKING:
-    from ..bots import ChatBot
-
 log = logging.getLogger("a2a_fleet.core.notify")
 
 Notifier = Callable[[NotifierConfig, str, Task, str | None], None]
+Notify = Callable[[str, Task, str | None], None]  # (event, task, link)
 NOTIFIERS: dict[str, Notifier] = {}
 
 
@@ -49,8 +48,13 @@ def _webhook(cfg: NotifierConfig, event: str, task: Task, link: str | None) -> N
 
 
 class NotificationHub:
-    def __init__(self, cfg: Config, bots: dict[str, "ChatBot"] | None = None):
-        self.cfg, self.bots = cfg, bots or {}
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        self._added: dict[str, Notify] = {}
+
+    def add(self, name: str, notify: Notify) -> None:
+        """Deliver the events of `[notifiers.<name>]` by calling `notify`."""
+        self._added[name] = notify
 
     def emit(self, event: str, task: Task) -> None:
         names = list(dict.fromkeys([*self.cfg.default_callbacks, *task.packet.callback]))
@@ -60,8 +64,8 @@ class NotificationHub:
             if ncfg is None or event not in ncfg.events:
                 continue
             try:
-                if name in self.bots:
-                    self.bots[name].notify(event, task, link)
+                if name in self._added:
+                    self._added[name](event, task, link)
                 elif ncfg.kind in NOTIFIERS:
                     NOTIFIERS[ncfg.kind](ncfg, event, task, link)
             except Exception as e:  # a broken notifier must not fail the task

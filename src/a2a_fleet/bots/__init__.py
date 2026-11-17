@@ -23,6 +23,9 @@ A platform subclass only says how to talk to that platform:
         # a polling platform implements fetch() instead of verify() / parse()
 
 Configured as a notifier: `[notifiers.<name>] kind = "<platform>"`.
+
+Bots sit above core: they call the service, and core does not know them. The
+app attaches them to a node with `setup(ctx)`, like any plugin (plugins.py).
 """
 from __future__ import annotations
 
@@ -38,6 +41,7 @@ from ..models import ApprovalDecision, DelegationPacket, Task, TaskStatus
 
 if TYPE_CHECKING:
     from ..core.service import FleetService
+    from ..plugins import PluginContext
 
 log = logging.getLogger("a2a_fleet.bots")
 
@@ -294,12 +298,17 @@ def register_bot(kind: str) -> Callable[[type[ChatBot]], type[ChatBot]]:
     return deco
 
 
-def build_bots(service: "FleetService") -> dict[str, ChatBot]:
-    """One bot per notifier whose kind is a chat platform."""
+def attach(service: "FleetService") -> dict[str, ChatBot]:
+    """Build one bot per notifier whose kind is a chat platform and connect it
+    to the service: it gets that notifier's events, and its webhook is reachable."""
     from . import discord, line, slack, telegram  # noqa: F401  (register the built-in platforms)
 
-    return {name: BOTS[cfg.kind](service, name, cfg)
+    bots = {name: BOTS[cfg.kind](service, name, cfg)
             for name, cfg in service.cfg.notifiers.items() if cfg.kind in BOTS}
+    for name, bot in bots.items():
+        service.notify.add(name, bot.notify)
+    service.bots = bots  # where POST /bots/<name>/webhook finds them
+    return bots
 
 
 def start_polling(bots: dict[str, ChatBot]) -> list[ChatBot]:
@@ -314,3 +323,15 @@ def start_polling(bots: dict[str, ChatBot]) -> list[ChatBot]:
         threading.Thread(target=bot.run, name=f"bot-{name}", daemon=True).start()
         started.append(bot)
     return started
+
+
+def setup(ctx: "PluginContext") -> None:
+    """Attach the configured bots to the node and run them for as long as it runs."""
+    bots = attach(ctx.service)
+
+    def stop() -> None:
+        for bot in bots.values():
+            bot.stop()
+
+    ctx.on_startup(lambda: start_polling(bots))
+    ctx.on_shutdown(stop)
