@@ -19,13 +19,14 @@ ALLOWED = {
     "state": {"config"},
     "auth": {"config"},
     "agents": {"config", "models"},
-    "bots": {"auth", "config", "models"},
-    "core": {"agents", "auth", "bots", "config", "models"},
+    "plugins": set(),                          # the setup(ctx) contract; names other parts for typing only
+    "core": {"agents", "auth", "config", "models"},
     "net": {"core", "auth", "config", "models", "state"},
     "conversations": {"net", "core", "auth", "models"},
+    "bots": {"core", "auth", "config", "models"},          # chat platforms: they drive core, the app attaches them
     "pool": {"core", "auth", "config", "models"},          # optional: quotas for a shared node
     "entry": {"conversations", "net", "core", "auth", "config", "models"},
-    "app": {"entry", "conversations", "net", "core", "pool", "auth", "config", "pc_remote"},
+    "app": {"entry", "conversations", "net", "core", "bots", "pool", "plugins", "auth", "config", "pc_remote"},
     "cli": {"app", "entry", "net", "core", "auth", "config", "state"},  # the program's main: assembles everything
 }
 
