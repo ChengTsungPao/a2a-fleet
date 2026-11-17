@@ -18,14 +18,13 @@ from . import __version__, bots, plugins, pool
 from .auth import Authenticator, AuthMiddleware, caller
 from .config import Config
 from .conversations import ConversationManager
-from .core.policy import PolicyError
-from .core.service import Conflict, FleetService, NotFound
+from .core.errors import FleetError
+from .core.service import FleetService
 from .entry.api import build_public_router, build_router
 from .entry.mcp_server import build_mcp
 from .net.fleet import Fleet
 from .net.link import LinkClient
-from .net.pairing import PairingError, PairingManager
-from .net.transports import PeerError
+from .net.pairing import PairingManager
 
 WEB_DIR = Path(__file__).parent / "web"
 log = logging.getLogger("a2a_fleet.app")
@@ -122,18 +121,14 @@ def create_app(cfg: Config, link_http: httpx.AsyncClient | None = None) -> Fleet
 
     app = FastAPI(title="a2a-fleet", version=__version__, lifespan=lifespan)
 
-    def _err(status: int):
-        async def handler(_, exc: Exception) -> JSONResponse:
-            return JSONResponse({"detail": str(exc)}, status_code=getattr(exc, "status", status))
-        return handler
+    # Errors meant for the caller carry their status (core/errors.py); anything else is a 500.
+    @app.exception_handler(FleetError)
+    async def fleet_error(_, exc: FleetError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=exc.status)
 
-    app.add_exception_handler(NotFound, _err(404))
-    app.add_exception_handler(Conflict, _err(409))
-    app.add_exception_handler(PermissionError, _err(403))
-    app.add_exception_handler(PairingError, _err(403))
-    app.add_exception_handler(PolicyError, _err(422))
-    app.add_exception_handler(ValueError, _err(422))
-    app.add_exception_handler(PeerError, _err(502))
+    @app.exception_handler(PermissionError)
+    async def forbidden(_, exc: PermissionError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=403)
 
     app.include_router(build_router(fleet, conversations, pairing))
     app.include_router(build_public_router(pairing, fleet))

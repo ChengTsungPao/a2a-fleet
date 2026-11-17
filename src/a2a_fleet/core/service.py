@@ -19,9 +19,10 @@ from ..agents import load_adapters
 from ..auth import Principal, originator
 from ..config import Config
 from ..models import TERMINAL, Approval, ApprovalDecision, DelegationPacket, LogChunk, Task, TaskStatus
-from .memory import MemoryError_, MemoryResolver
+from .errors import Conflict, NotFound, Refused
+from .memory import MemoryResolver
 from .notify import NotificationHub
-from .policy import PolicyEngine, PolicyError
+from .policy import PolicyEngine
 from .process import CANCELLED, TIMED_OUT, run_process
 from .store import open_store
 
@@ -33,14 +34,6 @@ MAX_LOG_CHUNK = 1_000_000
 # These are defaults: the node's own environment or the agent's `env` can override them.
 UTF8_ENV = {"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
 STOP_REASONS = {CANCELLED: TaskStatus.CANCELLED, TIMED_OUT: TaskStatus.TIMED_OUT}
-
-
-class NotFound(Exception):
-    pass
-
-
-class Conflict(Exception):
-    pass
 
 
 def whole_characters(data: bytes, at_start_of_file: bool, at_end_of_file: bool) -> tuple[int, bytes]:
@@ -84,8 +77,8 @@ class FleetService:
         self.bots: dict[str, Any] = {}
         self.adapters = load_adapters(cfg.agents)
         # Extra conditions a request must meet, added by optional features. Each is
-        # called with (packet, caller) and refuses by raising PolicyError. Core knows
-        # nothing about what they check.
+        # called with (packet, caller) and refuses by raising PolicyError (or another
+        # `Refused`, such as QuotaExceeded). Core knows nothing about what they check.
         self.admission_checks: list[Callable[[DelegationPacket, Principal], None]] = []
         self._queue: queue.Queue[str | None] = queue.Queue()
         self._lock = threading.RLock()
@@ -136,10 +129,10 @@ class FleetService:
             self.memory.validate(packet.memory_ref)  # a typo is a 422 now, not a failed task later
             for check in self.admission_checks:  # optional features (quotas, ...) may refuse here
                 check(packet, caller)
-        except (PolicyError, MemoryError_) as e:
+        except Refused as e:  # policy, memory_ref, quota: each keeps its own status
             self.store.audit(caller.name, "task.refused", agent=packet.agent,
                              workdir=packet.workdir, reason=str(e))
-            raise PolicyError(str(e)) from e
+            raise
         decision = self.policy.evaluate(packet, caller.name, workdir)
         status = {"allow": TaskStatus.QUEUED, "deny": TaskStatus.REJECTED,
                   "require_approval": TaskStatus.PENDING_APPROVAL}[decision.effect]
@@ -220,7 +213,7 @@ class FleetService:
                  stream: str = "stdout") -> LogChunk:
         task = self.get(task_id)
         if stream not in ("stdout", "stderr"):
-            raise ValueError("stream must be 'stdout' or 'stderr'")
+            raise Refused("stream must be 'stdout' or 'stderr'")
         path = self._log_path(task_id, stream)
         size = path.stat().st_size if path.exists() else 0
         limit = min(max(limit, 1), MAX_LOG_CHUNK)

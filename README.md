@@ -479,7 +479,7 @@ flowchart LR
 | 節點重啟時正在跑的任務會標為 `interrupted` | 該任務不會自動重跑（討論室的回合會） | 用「Run again」 |
 | hub 的反向通道佇列在記憶體 | hub 重啟會掉未送達的請求 | 呼叫方收到 `502` 後重試 |
 | 反向通道只傳 JSON | 經 hub 不能下載檔案或截圖（回 `415`） | 直接連該節點 |
-| 用量配額預設不啟用，而且每個節點各自計算 | 沒設定時有 token 的人可以無限派工；同一個人在三台機器各有一份額度 | 在 `[pool.quotas]` 設定每人上限（見 [docs/POOL.md](docs/POOL.md)）；跨節點的總額度要等雲端 hub |
+| 用量配額預設不啟用，而且每個節點各自計算 | 沒設定時有 token 的人可以無限派工；同一個人在三台機器各有一份額度；超過時回 `429` | 在 `[pool.quotas]` 設定每人上限（見 [docs/POOL.md](docs/POOL.md)）；跨節點的總額度要等雲端 hub |
 | 模型花費只計入會回報價格的 agent | 目前只有 `claude`（Claude Code）回報；`codex`、`antigravity`、`command`、`action` 的任務花費記為 0，花費配額對它們無效 | 對這些 agent 用任務數或執行分鐘的配額；自訂 adapter 可在 `AgentResult.cost_usd` 回報 |
 | 沒有速率限制 | 短時間內可以送出很多請求 | 用配額的任務數上限，或政策規則要求審批 |
 | 從聊天機器人派的工作只在 bot 所在的節點執行 | 不能從聊天直接派到別台 | 在該節點上派；或用網頁、CLI、harness |

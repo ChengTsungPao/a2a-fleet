@@ -44,7 +44,7 @@ def test_task_quota_refuses_the_next_request_and_says_why(tmp_path):
     cfg = make_config(tmp_path, pool={"window_days": 1, "quotas": {"desktop": {"tasks": 2}}})
     with TestClient(create_app(cfg)) as c:
         body = {"agent": "echo", "instruction": "x"}
-        assert [c.post("/api/v1/tasks", headers=H(OPERATOR), json=body).status_code for _ in range(3)] == [201, 201, 422]
+        assert [c.post("/api/v1/tasks", headers=H(OPERATOR), json=body).status_code for _ in range(3)] == [201, 201, 429]
         refused = c.post("/api/v1/tasks", headers=H(OPERATOR), json=body).json()["detail"]
         assert "quota reached for 'desktop': 2 of 2 tasks in the last 1 day(s)" == refused
         assert c.post("/api/v1/tasks", headers=H(ADMIN), json=body).status_code == 201  # others are unaffected

@@ -18,8 +18,8 @@ from typing import Any
 
 from ..auth import Principal
 from ..config import Config, PeerConfig
-from ..core.policy import PolicyError
-from ..core.service import FleetService, NotFound
+from ..core.errors import NoCapacity, NotFound, Refused
+from ..core.service import FleetService
 from ..models import TERMINAL, ApprovalDecision, DelegationPacket, TaskStatus
 from . import link  # noqa: F401  (registers the "mailbox" transport)
 from .transports import TRANSPORTS, PeerError, PeerTransport
@@ -104,7 +104,7 @@ class Fleet:
             load = (n.get("running", 0) + n.get("queued", 0)) / max(n.get("max_concurrent_tasks", 1), 1)
             candidates.append((load, 0 if n.get("self") else 1, n["name"]))
         if not candidates:
-            raise PolicyError(f"no online node offers agent '{packet.agent}'"
+            raise NoCapacity(f"no online node offers agent '{packet.agent}'"
                               + (f" with labels {sorted(need)}" if need else ""))
         return min(candidates)[2]
 
@@ -128,6 +128,9 @@ class Fleet:
                    limit: int = 50, before: float | None = None) -> list[dict[str, Any]]:
         caller.require("read")
         if self.is_local(node):
+            unknown = set(status or []) - set(TaskStatus)
+            if unknown:
+                raise Refused(f"unknown status {sorted(unknown)}; known: {[s.value for s in TaskStatus]}")
             statuses = [TaskStatus(s) for s in status] if status else None
             return [t.model_dump(mode="json") for t in self.local.list(statuses, limit, before)]
         return await self._peer(node, caller, "GET", "/tasks",

@@ -317,6 +317,7 @@ src/a2a_fleet/
     service.py        任務：提交、審批、取消、佇列、狀態轉換
     process.py        子程序：啟動、餵 prompt、砍掉整個程序樹
     policy.py         硬限制與政策規則
+    errors.py         請求的錯誤類別與各自的 HTTP 狀態碼（FleetError、NotFound、Conflict、Refused…）
     store.py          儲存介面 Store、工廠 open_store 與 SQLite 後端：任務、對話、雜湊鏈稽核、用量彙總
     memory.py         memory_ref 解析與 provider 註冊表
     notify.py         推播：webhook，以及交給它的 notifier（bot 就是這樣進來的）
@@ -464,7 +465,21 @@ stateDiagram-v2
 | `POST /pair/claim` | 以配對碼換 token；配對碼就是憑證 |
 | `POST /bots/<name>/webhook` | 聊天平台送來的事件；平台的簽章就是憑證 |
 
-互動式文件在 `/docs`。錯誤對應：`401` 未驗證、`403` 權限不足或配對碼錯誤、`404` 找不到、`409` 狀態不允許、`422` 違反硬限制或參數錯誤、`502` 對方節點連不上。peer 回的錯誤保留原狀態碼。
+互動式文件在 `/docs`。錯誤一律回 `{"detail": "原因"}`，狀態碼如下：
+
+| 狀態碼 | 意思 | 程式裡的錯誤類別（`core/errors.py`） |
+|---|---|---|
+| `401` | 沒有或錯誤的 token | （驗證中介層） |
+| `403` | 權限不足、配對碼錯誤 | `PermissionError`、`PairingError` |
+| `404` | 找不到任務、對話、節點 | `NotFound` |
+| `409` | 狀態不允許（已決定、還在回覆中、已停止） | `Conflict` |
+| `422` | 被拒絕：違反硬限制或政策、`memory_ref` 錯誤、參數錯誤 | `Refused`（`PolicyError` 是同一個類別）、`MemoryRefError` |
+| `429` | 用量配額已滿，時間窗移動後會再開放 | `QuotaExceeded` |
+| `503` | `auto` 派工時沒有在線節點符合 agent 與標籤 | `NoCapacity` |
+| `502` | 對方節點連不上 | `PeerError` |
+| `500` | 程式錯誤：不屬於上面任何一類的例外 | — |
+
+這些類別都繼承 `FleetError`，自帶狀態碼；`app.py` 只有一個處理它們的地方（另加 `PermissionError` → `403`）。peer 回的錯誤保留原狀態碼。MCP 工具遇到這些錯誤時，agent 會看到同一句原因；其他例外只會看到「Error executing tool」。
 
 ### 4.6 MCP 工具
 
@@ -897,7 +912,8 @@ PC Remote（/remote/）：Status／Controls／Clipboard／Files／Screen
 | 新的儲存後端（PostgreSQL…） | 寫一個具備 `Store` 介面每個方法的類別，用 `@register_store("kind")` 註冊一個「拿設定、回傳實例」的函式 | `[store] kind = "..."` |
 | 新的聊天平台（WhatsApp、Teams…） | 繼承 `ChatBot`，`@register_bot("kind")`，實作 send 與收事件的方法 | `[notifiers.<name>] kind = "..."` |
 | 新的單向通知管道 | `@register_notifier("kind")` | `[notifiers.<name>] kind = "..."` |
-| 請求的額外條件（配額、時段…） | 在 `setup(ctx)` 裡 `ctx.service.admission_checks.append(check)`；拒絕就丟 `PolicyError` | `[plugin_settings."<模組名>"]` |
+| 請求的額外條件（配額、時段…） | 在 `setup(ctx)` 裡 `ctx.service.admission_checks.append(check)`；拒絕就丟 `PolicyError`（`422`）或 `QuotaExceeded`（`429`），兩者都在 `core/errors.py`，都會寫入稽核 | `[plugin_settings."<模組名>"]` |
+| 外掛路由的錯誤 | 丟 `core/errors.py` 的類別（`NotFound`、`Conflict`、`Refused`…），回應會帶對應的狀態碼與原因；其他例外是 `500` | — |
 | 自己的 REST 路由、背景工作 | 在 `setup(ctx)` 裡 `ctx.add_router(...)`、`ctx.on_startup(...)` / `ctx.on_shutdown(...)` | `[plugin_settings."<模組名>"]` |
 | 新的節點傳輸（SQS、MQTT） | 繼承 `PeerTransport`，`@register_transport("kind")` | `[[peers]] transport = "..."` |
 | 新的對話回合策略（主持人點名） | `@register_strategy("name")` | 對話的 `strategy` |

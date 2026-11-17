@@ -23,6 +23,7 @@ from pathlib import Path
 
 from .. import state
 from ..config import INIT_TEMPLATE, config_path, load_config, toml_str
+from ..core.errors import Refused
 from ..net import discovery
 from .main import _append_token, _call, _client, local_endpoint
 
@@ -104,7 +105,7 @@ def _scan(a: argparse.Namespace) -> list[dict]:
     ports = a.port or [discovery.DEFAULT_PORT]
     try:
         return asyncio.run(discovery.scan(a.subnet or None, ports))
-    except ValueError as e:
+    except Refused as e:
         sys.exit(str(e))
 
 
