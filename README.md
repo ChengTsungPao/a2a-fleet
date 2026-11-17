@@ -479,7 +479,7 @@ flowchart LR
 | 節點重啟時正在跑的任務會標為 `interrupted` | 該任務不會自動重跑（討論室的回合會） | 用「Run again」 |
 | hub 的反向通道佇列在記憶體 | hub 重啟會掉未送達的請求 | 呼叫方收到 `502` 後重試 |
 | 反向通道只傳 JSON | 經 hub 不能下載檔案或截圖（回 `415`） | 直接連該節點 |
-| 用量配額預設不啟用，而且每個節點各自計算 | 沒設定時有 token 的人可以無限派工；同一個人在三台機器各有一份額度 | 在 `[pool.quotas]` 設定每人上限（見 [docs/POOL.md](docs/POOL.md)）；跨節點的總額度要等雲端 hub |
+| 用量配額預設不啟用，而且每個節點各自計算 | 沒設定時有 token 的人可以無限派工；同一個人在三台機器各有一份額度；超過時回 `429` | 在 `[pool.quotas]` 設定每人上限（見 [docs/POOL.md](docs/POOL.md)）；跨節點的總額度要等雲端 hub |
 | 模型花費只計入會回報價格的 agent | 目前只有 `claude`（Claude Code）回報；`codex`、`antigravity`、`command`、`action` 的任務花費記為 0，花費配額對它們無效 | 對這些 agent 用任務數或執行分鐘的配額；自訂 adapter 可在 `AgentResult.cost_usd` 回報 |
 | 沒有速率限制 | 短時間內可以送出很多請求 | 用配額的任務數上限，或政策規則要求審批 |
 | 從聊天機器人派的工作只在 bot 所在的節點執行 | 不能從聊天直接派到別台 | 在該節點上派；或用網頁、CLI、harness |
@@ -737,7 +737,9 @@ CI（`.github/workflows/ci.yml`）在 Linux、Windows、macOS 上跑 lint 與全
 | `test_handoff.py` | 雲 → 地 → 雲的交接；地端離線時等待、回來後接續、逾時放棄 |
 | `test_architecture.py` | 讀每個 import，檢查分層方向；`pc_remote` 不依賴 fleet，fleet 只有 `app.py` 認得 `pc_remote` |
 | `test_map.py` | 節點回報自己的連線（地圖的資料來源）；記憶來源預設關閉、可關 |
-| `test_pool.py` | 配額：沒設定就不載入、超過即拒絕、同一個人不論經哪台只算一次 |
+| `test_pool.py` | 配額：沒設定就不載入、超過即拒絕（`429`）、同一個人不論經哪台只算一次 |
+| `test_errors.py` | 每種錯誤經真實的 app 回自己的狀態碼（404、409、422、429、503、403）；意外的 `ValueError` 是 `500`；MCP 把原因交給 agent |
+| `test_scope_checks.py` | 不經 REST 或 MCP，直接呼叫對話與配對的方法，缺 scope 就被拒絕 |
 | `test_distribution.py` | `fleet up`、執行檔的路徑、安裝程式與發佈流程的檔名一致 |
 | `test_web_assets.py` | 前端每個 script 的語法、路由完整性 |
 

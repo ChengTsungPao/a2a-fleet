@@ -9,10 +9,7 @@ from pathlib import Path
 
 from ..config import Config, Effect
 from ..models import DelegationPacket
-
-
-class PolicyError(Exception):
-    """The request can never run on this node (bad agent, workdir outside the allowlist)."""
+from .errors import PolicyError  # plugins import it from here too
 
 
 @dataclass(frozen=True)

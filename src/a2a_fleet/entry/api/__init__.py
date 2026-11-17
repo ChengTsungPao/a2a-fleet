@@ -28,13 +28,13 @@ def build_router(fleet: Fleet, conversation_manager: ConversationManager, pairin
     r = APIRouter(prefix="/api/v1")
     tasks.routes(r, fleet)
     conversations.routes(r, conversation_manager)
-    pairing.routes(r, fleet, pairing_manager)
+    pairing.routes(r, pairing_manager)
     link.routes(r, fleet)
     return r
 
 
-def build_public_router(pairing_manager: PairingManager, fleet: Fleet) -> APIRouter:
+def build_public_router(pairing_manager: PairingManager) -> APIRouter:
     """Endpoints outside /api/v1, which AuthMiddleware does not guard."""
     r = APIRouter()
-    public.routes(r, fleet, pairing_manager)
+    public.routes(r, pairing_manager)
     return r

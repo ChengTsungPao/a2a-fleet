@@ -68,7 +68,7 @@ NOTIFIERS = {
 @pytest.fixture
 def svc(tmp_path, http):
     s = FleetService(make_config(tmp_path, notifiers=NOTIFIERS, public_url="http://10.0.0.1:8765/"))
-    bots.attach(s)  # what the app does; a bare service has no bots
+    s.bots = bots.attach(s)  # what the app does (kept on the service here for the tests to reach)
     yield s  # not started: the tests drive bots by hand, and no agent runs
     s.store.close()
 

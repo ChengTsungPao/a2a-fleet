@@ -71,7 +71,7 @@ flowchart LR
 ## 已經做好的部分
 
 - `core`：`FleetService.admission_checks`，一個請求在硬限制之後、政策之前必須通過的額外條件清單。核心不知道裡面是什麼。
-- `pool/`：`QuotaCheck`。設定了 `[pool.quotas]` 才會啟用；每個呼叫者（以發起者計）在時間窗內的任務數、執行分鐘、模型花費上限；超過就拒絕並寫入稽核。
+- `pool/`：`QuotaCheck`。設定了 `[pool.quotas]` 才會啟用；每個呼叫者（以發起者計）在時間窗內的任務數、執行分鐘、模型花費上限；超過就拒絕並寫入稽核。拒絕回 `429`（`QuotaExceeded`）並說明用了多少、上限多少；MCP 與 `fleet` 指令會顯示同一句原因。
 - `GET /api/v1/pool/quota`：呼叫者查自己的用量與上限。
 
 ```toml

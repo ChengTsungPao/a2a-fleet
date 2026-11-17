@@ -37,7 +37,7 @@ def setup(ctx):
     async def hello():
         caller().require("read")
         return {"greeting": ctx.settings["greeting"], "node": ctx.cfg.node_name,
-                "same_node": ctx.fleet.local is ctx.service, "rooms": len(ctx.conversations.list())}
+                "same_node": ctx.fleet.local is ctx.service, "rooms": len(ctx.conversations.list(caller()))}
 
     ctx.add_router(router)
     ctx.on_startup(lambda: events.append("started"))

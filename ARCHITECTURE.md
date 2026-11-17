@@ -178,7 +178,7 @@ flowchart TB
 
 三個貫穿全體的設計決定：
 
-1. **入口不含邏輯**。MCP、REST、CLI、UI 都只是轉接，所以新增入口（原生 App、語音）不用動核心。
+1. **入口不含邏輯**。MCP、REST、CLI、UI 都只是轉接，所以新增入口（原生 App、語音）不用動核心。權限也不在入口檢查：`Fleet`、`ConversationManager`、`PairingManager` 的每個方法都拿呼叫者並自己檢查 scope（`tests/test_scope_checks.py` 不經入口直接驗證），所以新的入口忘不掉。
 2. **對話建立在任務之上**。Rooms 和 direct line 的每一輪都是一個任務，治理只需要做一次。聊天機器人派的工作也是任務。
 3. **節點都是同一份程式**，而且**設定檔歸使用者、狀態檔歸程式**：`fleet.toml` 永遠不會被程式改寫，配對學到的東西寫在旁邊的 `managed.toml`。
 
@@ -308,7 +308,8 @@ src/a2a_fleet/
     turns.py          誰先講（策略）、對每個參與者說什麼（prompt）
     manager.py        協調器：開始、插話、ask、停止、回合迴圈
   net/              ⑤ 連線：節點怎麼找到彼此、怎麼互通（建立在 core 之上）
-    fleet.py          多節點路由、auto 派工；peer 可在執行中新增與移除
+    fleet.py          多節點路由、auto 派工；peer 可在執行中新增與移除。回傳 `Task`、`LogChunk`、`AuditEvent`，
+                      peer 的回應只在這裡驗證一次（多的欄位忽略、少的用預設值；讀不懂的回 502）
     transports.py     PeerTransport 介面與 http 實作
     link.py           mailbox transport（hub 端）與 LinkClient（地端主動連出）
     discovery.py      找出 ZeroTier 介面與子網，逐一詢問 /pair/hello
@@ -317,10 +318,11 @@ src/a2a_fleet/
     service.py        任務：提交、審批、取消、佇列、狀態轉換
     process.py        子程序：啟動、餵 prompt、砍掉整個程序樹
     policy.py         硬限制與政策規則
+    errors.py         請求的錯誤類別與各自的 HTTP 狀態碼（FleetError、NotFound、Conflict、Refused…）
     store.py          儲存介面 Store、工廠 open_store 與 SQLite 後端：任務、對話、雜湊鏈稽核、用量彙總
     memory.py         memory_ref 解析與 provider 註冊表
     notify.py         推播：webhook，以及交給它的 notifier（bot 就是這樣進來的）
-  bots/             聊天機器人：ChatBot 樣板 + telegram、line、slack、discord（在 core 之上，由 app 掛上）
+  bots/             聊天機器人：ChatBot 樣板 + telegram、line、slack、discord，以及 webhook 路由（在 core 之上，由 app 掛上）
   pool/             選用：每人用量配額（只有設定了才會掛上去）
   plugins.py        外掛的約定：setup(ctx)、PluginContext、匯入 plugins 列的模組
   agents/           agent adapter：claude、codex、antigravity、command、action
@@ -429,7 +431,7 @@ stateDiagram-v2
 
 ### 4.5 REST API（`/api/v1`）
 
-所有 `/api/v1` 端點都需要 `Authorization: Bearer <token>`。任務、用量、稽核端點接受 `?node=`；對話與配對只作用在收到請求的節點。
+所有 `/api/v1` 端點都需要 `Authorization: Bearer <token>`。下表的 scope 由路由背後的 `Fleet`、`ConversationManager`、`PairingManager` 檢查，不是路由本身。任務、用量、稽核端點接受 `?node=`；對話與配對只作用在收到請求的節點。
 
 | 方法與路徑 | Scope | 說明 |
 |---|---|---|
@@ -464,7 +466,21 @@ stateDiagram-v2
 | `POST /pair/claim` | 以配對碼換 token；配對碼就是憑證 |
 | `POST /bots/<name>/webhook` | 聊天平台送來的事件；平台的簽章就是憑證 |
 
-互動式文件在 `/docs`。錯誤對應：`401` 未驗證、`403` 權限不足或配對碼錯誤、`404` 找不到、`409` 狀態不允許、`422` 違反硬限制或參數錯誤、`502` 對方節點連不上。peer 回的錯誤保留原狀態碼。
+互動式文件在 `/docs`。錯誤一律回 `{"detail": "原因"}`，狀態碼如下：
+
+| 狀態碼 | 意思 | 程式裡的錯誤類別（`core/errors.py`） |
+|---|---|---|
+| `401` | 沒有或錯誤的 token | （驗證中介層） |
+| `403` | 權限不足、配對碼錯誤 | `PermissionError`、`PairingError` |
+| `404` | 找不到任務、對話、節點 | `NotFound` |
+| `409` | 狀態不允許（已決定、還在回覆中、已停止） | `Conflict` |
+| `422` | 被拒絕：違反硬限制或政策、`memory_ref` 錯誤、參數錯誤 | `Refused`（`PolicyError` 是同一個類別）、`MemoryRefError` |
+| `429` | 用量配額已滿，時間窗移動後會再開放 | `QuotaExceeded` |
+| `503` | `auto` 派工時沒有在線節點符合 agent 與標籤 | `NoCapacity` |
+| `502` | 對方節點連不上 | `PeerError` |
+| `500` | 程式錯誤：不屬於上面任何一類的例外 | — |
+
+這些類別都繼承 `FleetError`，自帶狀態碼；`app.py` 只有一個處理它們的地方（另加 `PermissionError` → `403`）。peer 回的錯誤保留原狀態碼。MCP 工具遇到這些錯誤時，agent 會看到同一句原因；其他例外只會看到「Error executing tool」。
 
 ### 4.6 MCP 工具
 
@@ -501,7 +517,7 @@ stateDiagram-v2
 | 白名單：只有 `allow`（預設是 `chat_id`）裡的人能決定 | `reply(incoming, text)`：回覆一次按壓或指令 |
 | 以 `<平台>:<notifier 名稱>` 的身分做決定並寫入稽核 | 輪詢型：`fetch()` 回傳新事件 |
 | 文字指令，一個指令一個方法（`cmd_<動詞>`）：審批（`pending`、`approve`、`reject`）與派工（`menu`、`do`、`run`、`status`、`agents`） | Webhook 型：`verify()` 驗簽章、`parse()` 解析事件 |
-| 輪詢迴圈、webhook 進入點（`/bots/<name>/webhook`） | |
+| 輪詢迴圈、webhook 進入點（`/bots/<name>/webhook`，由 `bots.setup(ctx)` 用 `ctx.add_router` 掛上；不在 `/api/` 下所以不需要 token，憑證是平台的簽章） | |
 
 ```mermaid
 flowchart LR
@@ -885,7 +901,7 @@ PC Remote（/remote/）：Status／Controls／Clipboard／Files／Screen
 | `on_startup(fn)`、`on_shutdown(fn)` | 節點啟動後、停止前各呼叫一次（一般函式或 async 函式皆可；停止時後登記的先跑） |
 | `settings` | 這個外掛自己的設定表：`[plugin_settings."<模組名>"]`，沒寫就是空的 |
 
-內建的選用功能走同一條路：`pool.setup(ctx)`（`pool/__init__.py`，最短的參考範例）與 `bots.setup(ctx)`。`app.py` 不為它們各寫一段。
+內建的選用功能走同一條路：`pool.setup(ctx)`（`pool/__init__.py`，最短的參考範例）與 `bots.setup(ctx)`（連 webhook 路由也是它自己掛的）。`app.py` 不為它們各寫一段，`core` 也不替它們保留欄位。
 
 
 | 想加什麼 | 怎麼加 | 設定 |
@@ -897,7 +913,8 @@ PC Remote（/remote/）：Status／Controls／Clipboard／Files／Screen
 | 新的儲存後端（PostgreSQL…） | 寫一個具備 `Store` 介面每個方法的類別，用 `@register_store("kind")` 註冊一個「拿設定、回傳實例」的函式 | `[store] kind = "..."` |
 | 新的聊天平台（WhatsApp、Teams…） | 繼承 `ChatBot`，`@register_bot("kind")`，實作 send 與收事件的方法 | `[notifiers.<name>] kind = "..."` |
 | 新的單向通知管道 | `@register_notifier("kind")` | `[notifiers.<name>] kind = "..."` |
-| 請求的額外條件（配額、時段…） | 在 `setup(ctx)` 裡 `ctx.service.admission_checks.append(check)`；拒絕就丟 `PolicyError` | `[plugin_settings."<模組名>"]` |
+| 請求的額外條件（配額、時段…） | 在 `setup(ctx)` 裡 `ctx.service.admission_checks.append(check)`；拒絕就丟 `PolicyError`（`422`）或 `QuotaExceeded`（`429`），兩者都在 `core/errors.py`，都會寫入稽核 | `[plugin_settings."<模組名>"]` |
+| 外掛路由的錯誤 | 丟 `core/errors.py` 的類別（`NotFound`、`Conflict`、`Refused`…），回應會帶對應的狀態碼與原因；其他例外是 `500` | — |
 | 自己的 REST 路由、背景工作 | 在 `setup(ctx)` 裡 `ctx.add_router(...)`、`ctx.on_startup(...)` / `ctx.on_shutdown(...)` | `[plugin_settings."<模組名>"]` |
 | 新的節點傳輸（SQS、MQTT） | 繼承 `PeerTransport`，`@register_transport("kind")` | `[[peers]] transport = "..."` |
 | 新的對話回合策略（主持人點名） | `@register_strategy("name")` | 對話的 `strategy` |
