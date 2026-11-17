@@ -68,6 +68,7 @@ NOTIFIERS = {
 @pytest.fixture
 def svc(tmp_path, http):
     s = FleetService(make_config(tmp_path, notifiers=NOTIFIERS, public_url="http://10.0.0.1:8765/"))
+    bots.attach(s)  # what the app does; a bare service has no bots
     yield s  # not started: the tests drive bots by hand, and no agent runs
     s.store.close()
 
@@ -216,7 +217,7 @@ def test_polling_starts_only_for_configured_bots(tmp_path, http, monkeypatch):
         "line": {"kind": "line", "bot_token_env": "LINE_TOKEN", "chat_id": "U", "approve": True}})  # webhook, not polled
     svc = FleetService(cfg)
     try:
-        assert [b.name for b in bots.start_polling(svc.bots)] == ["noisy"]
+        assert [b.name for b in bots.start_polling(bots.attach(svc))] == ["noisy"]
         for _ in range(100):
             if started:
                 break
@@ -345,7 +346,7 @@ def test_menu_do_run_and_status(tmp_path, http, monkeypatch):
     svc = FleetService(cfg)
     svc.start()
     try:
-        bot = svc.bots["tg"]
+        bot = bots.attach(svc)["tg"]
         say = lambda text: bot.dispatch(Incoming(sender="42", text=text))  # noqa: E731
         assert "echo (command)" in say("agents").text and "backup, gpu, sync" in say("agents").text
 
