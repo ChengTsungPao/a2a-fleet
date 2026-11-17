@@ -101,7 +101,7 @@ def test_command_agent_without_its_executable_is_not_offered(tmp_path):
         h = {"Authorization": f"Bearer {OPERATOR}"}
         assert c.get("/api/v1/node", headers=h).json()["agents"] == [{"name": "ghost", "kind": "command", "available": False}]
         r = c.post("/api/v1/tasks", headers=h, json={"target_node": "auto", "agent": "ghost", "instruction": "x"})
-        assert r.status_code == 422 and "no online node offers agent 'ghost'" in r.json()["detail"]
+        assert r.status_code == 503 and "no online node offers agent 'ghost'" in r.json()["detail"]
 
 
 # ---- logs ----
@@ -160,7 +160,7 @@ def test_a_message_posted_while_a_turn_is_being_submitted_is_kept(tmp_path):
             await asyncio.sleep(0.1)  # the first turn is now inside slow_submit
             manager.post(conv.id, "please also check the tests", who, more_turns=3)
             for _ in range(400):
-                done = manager.get(conv.id)
+                done = manager.get(conv.id, who)
                 if done.status != "running":
                     break
                 await asyncio.sleep(0.02)

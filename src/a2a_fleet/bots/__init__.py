@@ -35,6 +35,10 @@ import threading
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Literal, Mapping
 
+from fastapi import APIRouter, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
+
 from ..auth import Principal
 from ..config import NotifierConfig
 from ..models import ApprovalDecision, DelegationPacket, Task, TaskStatus
@@ -300,15 +304,32 @@ def register_bot(kind: str) -> Callable[[type[ChatBot]], type[ChatBot]]:
 
 def attach(service: "FleetService") -> dict[str, ChatBot]:
     """Build one bot per notifier whose kind is a chat platform and connect it
-    to the service: it gets that notifier's events, and its webhook is reachable."""
+    to the service, so it gets that notifier's events."""
     from . import discord, line, slack, telegram  # noqa: F401  (register the built-in platforms)
 
     bots = {name: BOTS[cfg.kind](service, name, cfg)
             for name, cfg in service.cfg.notifiers.items() if cfg.kind in BOTS}
     for name, bot in bots.items():
         service.notify.add(name, bot.notify)
-    service.bots = bots  # where POST /bots/<name>/webhook finds them
     return bots
+
+
+def build_router(bots: dict[str, ChatBot]) -> APIRouter:
+    """`POST /bots/<name>/webhook`. It takes no bearer token (the auth middleware
+    guards only /api/ and /mcp): the platform's signature, checked by the bot, is the proof."""
+    r = APIRouter()
+
+    @r.post("/bots/{name}/webhook")
+    async def bot_webhook(name: str, request: Request) -> JSONResponse:
+        bot = bots.get(name)
+        if bot is None or bot.receives != "webhook":
+            return JSONResponse({"detail": "no such bot"}, status_code=404)
+        headers = {k.lower(): v for k, v in request.headers.items()}
+        # The bot answers the platform over HTTP while handling the event, so keep it off the event loop.
+        status, body = await run_in_threadpool(bot.handle_webhook, headers, await request.body())
+        return JSONResponse(body, status_code=status)
+
+    return r
 
 
 def start_polling(bots: dict[str, ChatBot]) -> list[ChatBot]:
@@ -326,8 +347,9 @@ def start_polling(bots: dict[str, ChatBot]) -> list[ChatBot]:
 
 
 def setup(ctx: "PluginContext") -> None:
-    """Attach the configured bots to the node and run them for as long as it runs."""
+    """Attach the configured bots to the node, serve their webhooks, and run them for as long as it runs."""
     bots = attach(ctx.service)
+    ctx.add_router(build_router(bots))
 
     def stop() -> None:
         for bot in bots.values():

@@ -7,6 +7,7 @@ from conftest import VIEWER, Node, free_port, pair, run_remote
 
 from a2a_fleet import state
 from a2a_fleet.cli.setup import autostart_plan, harness_commands, stdio_config
+from a2a_fleet.core.errors import Refused
 from a2a_fleet.net import discovery
 
 
@@ -88,7 +89,7 @@ def test_discovery_finds_nodes_on_a_subnet(two):
     r = a.api("GET", "/discover", params={"subnet": "127.0.0.1/32", "port": [a.port, b.port]}).json()
     flags = {n["node"]: (n["self"], n["paired"]) for n in r["nodes"]}
     assert flags == {"desk": (True, False), "lap": (False, False)}
-    with pytest.raises(ValueError, match="too large"):
+    with pytest.raises(Refused, match="too large"):
         discovery.hosts_of(["10.0.0.0/8"])
 
 

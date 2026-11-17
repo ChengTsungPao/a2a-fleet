@@ -5,7 +5,7 @@ from conftest import ADMIN, OPERATOR, PY, VIEWER, make_config
 from fastapi.testclient import TestClient
 
 from a2a_fleet.app import create_app
-from a2a_fleet.conversations import Conversation, Participant
+from a2a_fleet.conversations import Conversation, ConversationStatus, Participant
 
 # Stand-ins for real agents: each reads its prompt on stdin and prints a reply.
 AGENTS = {
@@ -144,3 +144,12 @@ def test_mcp_conversation_tools(client):
     wait_conv(client, started["conversation_id"])
     got = tool("get_conversation", {"conversation_id": started["conversation_id"], "since_seq": 1})
     assert got["status"] == "completed" and [m["author"] for m in got["messages"]] == ["bob"]
+
+
+def test_conversation_status_is_stored_as_the_same_strings():
+    """Rows written before ConversationStatus existed load, and new rows are written the same way."""
+    old_row = ('{"host_node": "n", "status": "stopped", "topic": "t", "participants": [], "max_turns": 1,'
+               ' "strategy": "round_robin", "stop_token": "", "requester": "me", "requester_role": "operator"}')
+    conv = Conversation.model_validate_json(old_row)
+    assert conv.status is ConversationStatus.STOPPED
+    assert '"status":"stopped"' in conv.model_dump_json()

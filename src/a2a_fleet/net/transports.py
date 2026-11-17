@@ -14,9 +14,12 @@ import httpx
 
 from ..auth import ON_BEHALF_HEADER
 from ..config import PeerConfig
+from ..core.errors import FleetError
 
 
-class PeerError(Exception):
+class PeerError(FleetError):
+    """A peer could not be reached (502) or answered with an error (its own status)."""
+
     def __init__(self, status: int, detail: str):
         super().__init__(detail)
         self.status, self.detail = status, detail

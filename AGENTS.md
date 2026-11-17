@@ -41,7 +41,7 @@ tests/  deploy/  docs/img/  install.ps1  install.sh
 
 ## 不可以破壞的規則
 
-1. **入口不含業務邏輯**。`entry/` 只做驗證、權限檢查與轉接。
+1. **入口不含業務邏輯**。`entry/` 只做參數驗證與轉接。權限（含 `read`）由子系統自己檢查：任務、節點、log、稽核、用量在 `Fleet`，對話在 `ConversationManager`，配對在 `PairingManager`；新的入口不用、也不要再檢查一次。
 2. **`pc_remote` 不可以匯入 `a2a_fleet`**（有測試把關）。它要能獨立執行、之後獨立成 repo。
 3. **程式不改寫使用者的 `fleet.toml`**。配對等執行期學到的東西寫進 `managed.toml`。
 4. **Prompt 與使用者文字只走 stdin，不上命令列**。命令列只放固定旗標。
