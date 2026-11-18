@@ -1,8 +1,18 @@
 """`fleet setup` offers every agent CLI it finds, Antigravity (`agy`) included."""
+import sys
+
+import pytest
+
+from a2a_fleet import agents
 from a2a_fleet.cli import setup
 from a2a_fleet.cli.main import main
 from a2a_fleet.config import load_config
 from a2a_fleet.net import discovery
+
+
+@pytest.fixture(autouse=True)
+def no_install_folders(monkeypatch):  # only the faked PATH counts, not this computer's real installs
+    monkeypatch.setattr(agents, "known_locations", lambda command: [])
 
 
 def which_only(*present):
@@ -34,3 +44,22 @@ def test_setup_again_names_agents_installed_since(tmp_path, monkeypatch, capsys)
     out = capsys.readouterr().out
     assert "not offered by this node: antigravity" in out and '[agents.antigravity]' in out and "claude" not in out.split("node:")[1].split(".")[0]
     assert cfg.read_bytes() == before  # told, not rewritten
+
+
+def test_agy_is_found_in_its_install_folder_when_not_on_path(tmp_path, monkeypatch):
+    """A node started from a terminal opened before Antigravity was installed (seen on a second machine)."""
+    monkeypatch.setattr(agents.shutil, "which", which_only())
+    exe = tmp_path / "agy" / "bin" / "agy.exe"
+    monkeypatch.setattr(agents, "known_locations", lambda command: [exe] if command == "agy" else [])
+    assert agents.resolve_command("agy") is None
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"")
+    assert agents.resolve_command("agy") == [str(exe)]
+
+
+def test_known_locations_name_the_windows_installer_folder(monkeypatch):
+    monkeypatch.undo()  # the real function
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setenv("LOCALAPPDATA", "C:/Users/u/AppData/Local")
+    assert [p.as_posix() for p in agents.known_locations("agy")] == ["C:/Users/u/AppData/Local/agy/bin/agy.exe"]
+    assert agents.known_locations("claude") == []
