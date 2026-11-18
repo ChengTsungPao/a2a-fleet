@@ -33,11 +33,25 @@ MCP_NAME = "fleet"
 
 
 # ---- setup ----
+AGENT_COMMANDS = {"claude": "claude", "codex": "codex", "antigravity": "agy"}  # agent kind -> its CLI
+
+
+def installed_agents() -> list[str]:
+    """Agent kinds whose CLI is on this computer's PATH."""
+    return [kind for kind, command in AGENT_COMMANDS.items() if shutil.which(command)]
+
+
 def cmd_setup(a: argparse.Namespace) -> None:
     path = config_path(a.config)
     if path.exists():
         cfg = load_config(path)
         print(f"Already set up: node '{cfg.node_name}' at http://{cfg.bind_host}:{cfg.port}  ({path})")
+        configured = {ac.kind for ac in cfg.agents.values()}
+        missing = [k for k in installed_agents() if k not in configured]
+        if missing:  # installed after setup: say what to add, never rewrite fleet.toml
+            blocks = "".join(f'\n  [agents.{k}]\n  kind = "{k}"\n' for k in missing)
+            print(f"Installed here but not offered by this node: {', '.join(missing)}. Add to {path}:"
+                  f"{blocks}then restart the node.")
         overlay = discovery.overlay_address() if cfg.bind_host == "127.0.0.1" else None
         if overlay:  # set up before ZeroTier was joined: say how to switch, never rewrite fleet.toml
             print(f"This node listens on 127.0.0.1 only, but this machine now has the ZeroTier address {overlay}.\n"
@@ -66,18 +80,20 @@ def cmd_setup(a: argparse.Namespace) -> None:
     text = INIT_TEMPLATE.format(node_name=toml_str(name), bind_host=toml_str(bind),
                                 workdir=toml_str(wd), workdir_glob=toml_str(wd + "/**"))
     text = text.replace("port = 8765\n", f"port = {a.port}\npublic_url = {toml_str(f'http://{bind}:{a.port}')}\n", 1)
+    agents = installed_agents()
+    if "antigravity" in agents:  # in the template but commented out: switch it on when agy is here
+        text = text.replace('# [agents.antigravity]\n# kind = "antigravity"\n', '[agents.antigravity]\nkind = "antigravity"\n', 1)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     token = _append_token(path, "admin", "admin")
     cfg = load_config(path)  # validate what we wrote
     state.save_admin_token(path, token)
 
-    agents = [n for n in ("claude", "codex") if shutil.which(n)]
     print(f"Node '{cfg.node_name}' is set up.\n"
           f"  config      {path}\n"
           f"  address     http://{bind}:{a.port}\n"
           f"  work folder {wd}\n"
-          f"  agents here {', '.join(agents) or 'none found (install claude or codex to run tasks here)'}\n"
+          f"  agents here {', '.join(agents) or 'none found (install claude, codex or agy to run tasks here)'}\n"
           f"  admin token {token}\n"
           "              (also saved for the local `fleet` command; use it to sign in from your phone)\n\n"
           "Next:\n"
