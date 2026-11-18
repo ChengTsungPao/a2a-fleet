@@ -1,0 +1,181 @@
+"""Install ZeroTier and join a network, so a new computer needs nothing done by hand.
+
+    fleet zerotier                      # install ZeroTier if missing (asks first)
+    fleet zerotier 8056c2e21c000001     # ...and join that network, then wait for an address
+    fleet setup --zerotier <network>    # the same, as part of setting up
+
+Installing and joining need administrator rights: Windows shows its usual
+permission prompt (UAC), macOS and Linux ask for your password through sudo.
+Nothing here runs without being asked: `fleet setup` only offers it when it
+finds no ZeroTier address and someone is at the keyboard.
+"""
+from __future__ import annotations
+
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from ..net import discovery
+
+WIN_MSI = "https://download.zerotier.com/dist/ZeroTier%20One.msi"
+MAC_PKG = "https://download.zerotier.com/dist/ZeroTier%20One.pkg"
+LINUX_SCRIPT = "https://install.zerotier.com"
+_NETWORK_ID = re.compile(r"[0-9a-fA-F]{16}")
+
+
+def central_url(network: str) -> str:
+    return f"https://my.zerotier.com/network/{network}"
+
+
+def valid_network(network: str) -> bool:
+    return bool(_NETWORK_ID.fullmatch(network))
+
+
+def cli_command() -> list[str] | None:
+    """How to run zerotier-cli here, or None when ZeroTier is not installed."""
+    if os.name == "nt":
+        data = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "ZeroTier" / "One"
+        for exe in ("zerotier-one_x64.exe", "zerotier-one_x86.exe"):
+            if (data / exe).exists():
+                return [str(data / exe), "-q"]
+        return None
+    found = shutil.which("zerotier-cli") or next(
+        (p for p in ("/usr/sbin/zerotier-cli", "/usr/local/bin/zerotier-cli",
+                     "/Library/Application Support/ZeroTier/One/zerotier-cli") if Path(p).exists()), None)
+    return [found] if found else None
+
+
+def _elevated_windows(exe: str, args: list[str]) -> list[str]:
+    """Run `exe args` as administrator: Windows shows the permission prompt and we wait for it."""
+    def q(s: str) -> str:
+        return "'" + s.replace("'", "''") + "'"
+
+    script = (f"$p = Start-Process -FilePath {q(exe)} -ArgumentList {','.join(map(q, args))} -Verb RunAs -Wait -PassThru; "
+              "exit $p.ExitCode")
+    return ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script]
+
+
+def install_steps(system: str, workdir: Path, have_brew: bool) -> list[list[str]]:
+    """The commands that install ZeroTier on `system` ("Windows", "Darwin", "Linux")."""
+    if system == "Windows":
+        msi = str(workdir / "ZeroTierOne.msi")
+        quoted_msi = msi.replace("'", "''")
+        return [["powershell", "-NoProfile", "-Command", f"Invoke-WebRequest '{WIN_MSI}' -OutFile '{quoted_msi}'"],
+                _elevated_windows("msiexec.exe", ["/i", msi, "/qb", "/norestart"])]
+    if system == "Darwin":
+        if have_brew:
+            return [["brew", "install", "--cask", "zerotier-one"]]
+        pkg = str(workdir / "ZeroTierOne.pkg")
+        return [["curl", "-fL", MAC_PKG, "-o", pkg], ["sudo", "installer", "-pkg", pkg, "-target", "/"]]
+    if system == "Linux":
+        script = str(workdir / "zerotier-install.sh")
+        return [["curl", "-fsSL", LINUX_SCRIPT, "-o", script], ["sudo", "bash", script]]
+    raise RuntimeError(f"no ZeroTier installer known for {system}; see https://www.zerotier.com/download/")
+
+
+def join_step(cli: list[str], network: str) -> list[str]:
+    if os.name == "nt":
+        return _elevated_windows(cli[0], [*cli[1:], "join", network])
+    return ["sudo", *cli, "join", network]
+
+
+def _run(steps: list[list[str]]) -> bool:
+    for cmd in steps:
+        try:
+            if subprocess.run(cmd).returncode != 0:
+                return False
+        except FileNotFoundError:
+            return False
+    return True
+
+
+def install() -> bool:
+    print("Installing ZeroTier (this asks for administrator rights)...")
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            steps = install_steps(platform.system(), Path(tmp), bool(shutil.which("brew")))
+        except RuntimeError as e:
+            print(e)
+            return False
+        ok = _run(steps)
+    for _ in range(20):  # the service needs a moment to write its files
+        if cli_command():
+            print("ZeroTier is installed.")
+            return True
+        time.sleep(1)
+    print("ZeroTier was not installed" + ("" if ok else " (the installer failed or was cancelled)") +
+          ". Install it from https://www.zerotier.com/download/ and run this again.")
+    return False
+
+
+def wait_for_address(network: str, timeout_s: float = 300, poll_s: float = 3) -> str | None:
+    print(f"Joined {network}. Now authorize this computer: open {central_url(network)},\n"
+          "find it in the Members list and tick Auth. Waiting for an address (Ctrl+C to stop)...")
+    deadline = time.monotonic() + timeout_s
+    try:
+        while time.monotonic() < deadline:
+            address = discovery.overlay_address()
+            if address:
+                print(f"ZeroTier address: {address}")
+                return address
+            time.sleep(poll_s)
+    except KeyboardInterrupt:
+        pass
+    print("No address yet. Once this computer is authorized, run `fleet setup` again.")
+    return None
+
+
+def ensure(network: str | None, assume_yes: bool) -> str | None:
+    """Install ZeroTier if needed (asking unless `assume_yes`), join `network`, return the address."""
+    address = discovery.overlay_address()
+    if address and not network:
+        print(f"ZeroTier is already set up here: {address}")
+        return address
+    cli = cli_command()
+    if not cli:
+        if not assume_yes and not ask("ZeroTier is not installed. Install it now?", default=True):
+            return None
+        if not install():
+            return None
+        cli = cli_command()
+    if not network:
+        if not sys.stdin.isatty():
+            print("Join your network with `fleet zerotier <network id>`.")
+            return None
+        network = input("ZeroTier network ID to join (16 characters, from my.zerotier.com; empty to skip): ").strip()
+        if not network:
+            return None
+    if not valid_network(network):
+        print(f"'{network}' is not a ZeroTier network ID (16 hex characters).")
+        return None
+    assert cli is not None
+    if not _run([join_step(cli, network)]):
+        print("Could not join the network (administrator rights were refused?).")
+        return None
+    return wait_for_address(network)
+
+
+def ask(question: str, default: bool) -> bool:
+    answer = input(f"{question} [{'Y/n' if default else 'y/N'}] ").strip().lower()
+    return default if not answer else answer in ("y", "yes")
+
+
+def cmd_zerotier(a) -> None:
+    if a.network and not valid_network(a.network):
+        sys.exit(f"'{a.network}' is not a ZeroTier network ID (16 hex characters).")
+    if not ensure(a.network, a.yes):
+        sys.exit(1)
+    print("If this node was set up before it had this address, run `fleet setup` to see how to switch it.")
+
+
+def register(sub) -> None:
+    s = sub.add_parser("zerotier", help="install ZeroTier and join a network (asks for administrator rights)")
+    s.add_argument("network", nargs="?", help="network ID to join (16 hex characters)")
+    s.add_argument("-y", "--yes", action="store_true", help="install without asking")
+    s.set_defaults(fn=cmd_zerotier)
