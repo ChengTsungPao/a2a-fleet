@@ -32,5 +32,10 @@ case ":$PATH:" in
     *":$dir:"*) ;;
     *) echo "Add $dir to your PATH to run \`fleet\` from anywhere." ;;
 esac
-"$dir/fleet" setup "$@"
+# Under `curl | sh` our stdin is this script: give setup the terminal so it can offer to install ZeroTier.
+if [ ! -t 0 ] && (exec </dev/tty) 2>/dev/null; then
+    "$dir/fleet" setup "$@" </dev/tty
+else
+    "$dir/fleet" setup "$@"
+fi
 printf '\nNext: run "fleet up".\n'

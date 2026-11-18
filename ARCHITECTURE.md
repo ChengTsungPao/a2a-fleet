@@ -90,7 +90,7 @@ flowchart TB
 | 溝通 | agent 之間做什麼：派一件事、直接對話、多方討論 | `core/service.py`、`conversations/` |
 | 治理 | 每個請求都要過的關卡，以及事後可查的紀錄 | `auth.py`、`core/policy.py`、`core/store.py`、`bots/` |
 | 執行 | 在哪台跑、用哪個 agent、帶什麼上下文、用了多少 | `net/fleet.py`、`agents/`、`core/memory.py` |
-| 連線 | 機器怎麼加入、怎麼找到彼此、怎麼互通 | `net/`、`cli/setup.py` |
+| 連線 | 機器怎麼加入、怎麼找到彼此、怎麼互通 | `net/`、`cli/setup.py`、`cli/zerotier.py`（安裝 ZeroTier、加入網路） |
 | 電腦控制 | 用手機或另一台電腦操作這台電腦；獨立套件 | `pc_remote/` |
 | 雲端 | 之後加入的 AWS hub；現在只有映像檔與設定範例 | `deploy/` |
 
