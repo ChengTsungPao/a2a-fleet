@@ -3,7 +3,8 @@
 These commands are meant to be the whole onboarding of a new computer:
 
     fleet up               # first run: setup (config, ZeroTier address, admin token); then serve
-    fleet autostart        # optional: start at every login
+    fleet zerotier <net>   # install ZeroTier and join the network (setup offers this too)
+    fleet autostart       # optional: start at every login
     fleet pair             # on a machine already in the fleet: shows a code
     fleet pair 482-913     # on the new machine: finds the other one and pairs
     fleet connect claude   # register the fleet's MCP server with a harness
@@ -25,6 +26,7 @@ from .. import state
 from ..config import INIT_TEMPLATE, config_path, load_config, toml_str
 from ..core.errors import Refused
 from ..net import discovery
+from . import zerotier
 from .main import _append_token, _call, _client, local_endpoint
 
 MCP_NAME = "fleet"
@@ -48,10 +50,15 @@ def cmd_setup(a: argparse.Namespace) -> None:
         print("Start it with `fleet serve`, then pair with `fleet pair`.")
         return
     bind = a.bind or discovery.overlay_address()
+    # no ZeroTier yet: offer to install and join it, but only to someone at the keyboard (or when asked)
+    if not bind and not a.no_zerotier and (a.zerotier or sys.stdin.isatty()):
+        bind = zerotier.ensure(a.zerotier, assume_yes=bool(a.zerotier))
+        print()
     if not bind:
         bind = "127.0.0.1"
         print("No ZeroTier interface found: listening on 127.0.0.1 only, so other machines cannot reach\n"
-              "this node. Join your ZeroTier network and set bind_host in the config, or pass --bind.\n")
+              "this node. Run `fleet zerotier <network id>` to install ZeroTier and join, then\n"
+              "`fleet setup` again to see how to switch; or pass --bind.\n")
     workdir = Path(a.workdir or Path.home() / "fleet-work").resolve()
     workdir.mkdir(parents=True, exist_ok=True)
     wd = str(workdir).replace("\\", "/")
@@ -260,6 +267,10 @@ def register(sub: argparse._SubParsersAction) -> None:
         p.add_argument("--workdir", help="folder tasks may work in (default: ~/fleet-work)")
         p.add_argument("--bind", help="IP to listen on (default: this machine's ZeroTier address)")
         p.add_argument("--port", type=int, default=discovery.DEFAULT_PORT)
+        z = p.add_mutually_exclusive_group()
+        z.add_argument("--zerotier", metavar="NETWORK_ID",
+                       help="install ZeroTier if missing and join this network, without asking")
+        z.add_argument("--no-zerotier", action="store_true", help="do not offer to install ZeroTier")
 
     s = sub.add_parser("setup", help="set this computer up as a node (config, ZeroTier address, admin token)")
     setup_args(s)
@@ -273,6 +284,8 @@ def register(sub: argparse._SubParsersAction) -> None:
     def scan_args(p: argparse.ArgumentParser) -> None:
         p.add_argument("--subnet", action="append", help="scan this subnet instead of the ZeroTier one (repeatable)")
         p.add_argument("--port", type=int, action="append", help="port to probe (default 8765; repeatable)")
+
+    zerotier.register(sub)
 
     s = sub.add_parser("discover", help="find fleet nodes on the ZeroTier network")
     scan_args(s)

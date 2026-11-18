@@ -132,7 +132,7 @@ flowchart TB
 
 前提：兩台電腦都加入同一個 [ZeroTier](https://www.zerotier.com/) 網路，而且在 [ZeroTier Central](https://my.zerotier.com/) 的網路成員列表裡**勾選授權（Auth）**每一台；沒授權的成員拿不到 ZeroTier 位址。要從**手機**開網頁，手機也要裝 ZeroTier App、加入同一個網路並同樣被授權。要在某台跑哪個 agent，那台就要裝好並登入該 CLI（`claude`、`codex`、`agy`）。
 
-最好先加入 ZeroTier 再安裝：`fleet setup` 找不到 ZeroTier 位址時只會聽 `127.0.0.1`，其他機器連不到（補救方式見 [7.2](#72-配對與網路)）。
+還沒裝 ZeroTier 也沒關係：`fleet setup` 找不到 ZeroTier 位址時會問要不要**順便安裝並加入網路**（Enter = 要，再貼上 16 碼的 network ID），然後等你在 ZeroTier Central 勾 Auth、拿到位址才繼續。安裝與加入需要系統管理員權限：Windows 會跳出 UAC 視窗，macOS / Linux 會用 sudo 問密碼。不想被問就加 `--no-zerotier`；不在鍵盤前（例如由 agent 代跑）就直接指定：`.\install.ps1 --zerotier <network id>`。之後也可以單獨跑 `fleet zerotier <network id>`。都不裝的話只會聽 `127.0.0.1`，其他機器連不到（補救方式見 [7.2](#72-配對與網路)）。
 
 ### 2.1 每台電腦：安裝
 
@@ -148,7 +148,7 @@ gh repo clone ChengTsungPao/a2a-fleet && cd a2a-fleet && ./install.sh
 
 安裝程式會：裝 [uv](https://docs.astral.sh/uv/)（若沒有）→ 安裝 `fleet` 與 `pc-remote` 指令 → 執行 `fleet setup`。`fleet setup` 會自動：
 
-- 找到這台的 ZeroTier 位址並只在那個位址上提供服務；
+- 找到這台的 ZeroTier 位址並只在那個位址上提供服務（沒有就問要不要安裝並加入，見上）；
 - 建立工作目錄（預設 `~/fleet-work`，agent 只能在這裡面工作）；
 - 寫好設定檔 `~/.a2a-fleet/fleet.toml`；
 - 產生 admin token，印出一次，並存在本機（設定檔旁的 `~/.a2a-fleet/admin.token`）讓 `fleet` 指令免設定。**用瀏覽器或手機登入網頁時貼的就是這個 admin token**；忘了就打開那個檔案看。
@@ -456,7 +456,7 @@ flowchart LR
 | 自動探索只認 ZeroTier 介面 | Tailscale（/32 位址）找不到對方 | `fleet pair <code> --host <ip>` |
 | 探索只問預設 port | 對方用了別的 port 就找不到 | `--port <n>`，或 `--host <ip>:<port>` |
 | 服務本身是 HTTP | 不能直接暴露在公開網路 | 只在 ZeroTier 內用；雲端 hub 要放在 TLS 後面 |
-| `fleet setup` 找不到 ZeroTier 時只聽 `127.0.0.1` | 別台連不到 | 加入 ZeroTier 後，編輯 `~/.a2a-fleet/fleet.toml` 把 `bind_host` 與 `public_url` 都改成 ZeroTier 位址，再重啟節點（再跑一次 `fleet setup` 會印出要改的兩行）；或刪掉設定檔重跑 `fleet setup`（會發新的 admin token）。設定檔已存在時 `fleet setup --bind <ip>` **不會**改它 |
+| `fleet setup` 找不到 ZeroTier 時只聽 `127.0.0.1` | 別台連不到 | 用 `fleet zerotier <network id>` 安裝並加入（或自己加入）後，編輯 `~/.a2a-fleet/fleet.toml` 把 `bind_host` 與 `public_url` 都改成 ZeroTier 位址，再重啟節點（再跑一次 `fleet setup` 會印出要改的兩行）；或刪掉設定檔重跑 `fleet setup`（會發新的 admin token）。設定檔已存在時 `fleet setup --bind <ip>` **不會**改它 |
 | 筆電闔蓋會睡眠 | 節點離線 | 電源設定改成「闔上蓋子：不做任何動作」；討論室會等它回來 |
 
 ### 7.3 權限與審批
@@ -630,6 +630,7 @@ user_id = "usr-..."
 | Headless `claude -p` / `codex exec`，只回摘要與 `session_id`，可 resume | 完成 | `agents/builtin.py` |
 | 派工封包與 `memory_ref` | 完成 | `models.py`、`core/memory.py` |
 | 綁 overlay IP、bearer token | 完成 | `auth.py`、`cli/main.py`、`cli/setup.py` |
+| **安裝時順便裝 ZeroTier** | 完成 | `cli/zerotier.py`：`fleet setup` 詢問、`--zerotier <id>`、`fleet zerotier` |
 | Windows 避坑（`.cmd`、PATH、引號、中文） | 完成 | `agents/__init__.py`、`core/process.py`、`core/service.py` |
 | 治理：policy、審批、稽核 | 完成 | `core/policy.py`、`core/service.py`、`core/store.py` |
 | 功能之間低相依、可獨立運作（本機之間不需要雲端） | 完成，並由測試把關 | [ARCHITECTURE.md §2.3](ARCHITECTURE.md#23-功能之間的獨立性)、`tests/test_architecture.py` |
