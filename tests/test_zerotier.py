@@ -17,21 +17,27 @@ NET = "8056c2e21c000001"
 class FakeZeroTier:
     """Records commands; 'installs' ZeroTier on the first install step and 'joins' on join."""
 
-    def __init__(self, monkeypatch, installed=False, joined_address="10.147.17.5"):
+    def __init__(self, monkeypatch, installed=False, joined_address="10.147.17.5", api=False, elevate=True):
         self.ran: list[list[str]] = []
         self.installed, self.joined, self.joined_address = installed, False, joined_address
+        self.api, self.elevate = api, elevate  # which ways of joining work here
         monkeypatch.setattr(zerotier, "cli_command", lambda: ["zerotier-cli"] if self.installed else None)
         monkeypatch.setattr(zerotier, "_run", self._run)
+        monkeypatch.setattr(zerotier, "join_via_api", self._api)  # never touch a real ZeroTier service
         monkeypatch.setattr(discovery, "overlay_address", lambda: self.joined_address if self.joined else None)
         monkeypatch.setattr(zerotier.time, "sleep", lambda s: None)
+
+    def _api(self, network):
+        self.joined = self.joined or self.api
+        return self.api
 
     def _run(self, steps):
         for cmd in steps:
             self.ran.append(cmd)
         if any(is_join(c) for c in steps):
-            self.joined = True
-        else:
-            self.installed = True
+            self.joined = self.joined or self.elevate
+            return self.elevate
+        self.installed = True
         return True
 
 
@@ -131,3 +137,46 @@ def test_unauthorized_member_times_out_and_setup_stays_local(tmp_path, monkeypat
 def test_get_sh_gives_setup_the_terminal():
     text = (Path(__file__).parents[1] / "install" / "get.sh").read_text(encoding="utf-8")
     assert 'setup "$@" </dev/tty' in text
+
+
+def test_join_uses_the_local_api_first_and_needs_no_administrator(monkeypatch, capsys):
+    zt = FakeZeroTier(monkeypatch, installed=True, api=True)
+    assert run("zerotier", NET) == 0
+    assert zt.ran == []  # no permission prompt at all
+    assert "10.147.17.5" in capsys.readouterr().out
+
+
+def test_no_way_to_get_admin_rights_prints_the_manual_steps_and_keeps_waiting(monkeypatch, capsys):
+    """An agent's terminal can neither read the token nor show UAC: a person joins by hand."""
+    zt = FakeZeroTier(monkeypatch, installed=True, elevate=False)
+    polls = iter([None, None, "10.147.17.9"])  # the person joins and authorizes meanwhile
+    monkeypatch.setattr(discovery, "overlay_address", lambda: next(polls))
+    assert run("zerotier", NET) == 0
+    out = capsys.readouterr().out
+    assert "Join New Network" in out and f"join {NET}" in out and "10.147.17.9" in out
+    assert len(zt.ran) == 1
+
+
+def test_join_via_api_reads_the_users_token_copy(tmp_path, monkeypatch):
+    import httpx
+
+    missing, user_copy = tmp_path / "nope", tmp_path / "authtoken.secret"
+    user_copy.write_text("tok123\n", encoding="utf-8")
+    monkeypatch.setattr(zerotier, "token_files", lambda: [missing, user_copy])
+    seen = []
+
+    def post(url, json, headers, timeout):
+        seen.append((url, headers["X-ZT1-Auth"]))
+        return httpx.Response(200 if headers["X-ZT1-Auth"] == "tok123" else 401)
+
+    monkeypatch.setattr(httpx, "post", post)
+    assert zerotier.join_via_api(NET) is True
+    assert seen == [(f"{zerotier.API}/network/{NET}", "tok123")]
+    user_copy.write_text("wrong", encoding="utf-8")
+    assert zerotier.join_via_api(NET) is False
+
+    def down(*a, **k):
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr(httpx, "post", down)
+    assert zerotier.join_via_api(NET) is False
