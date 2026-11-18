@@ -79,6 +79,51 @@ def install_steps(system: str, workdir: Path, have_brew: bool) -> list[list[str]
     raise RuntimeError(f"no ZeroTier installer known for {system}; see https://www.zerotier.com/download/")
 
 
+API = "http://127.0.0.1:9993"
+
+
+def token_files() -> list[Path]:
+    """Where the service's API token can be read. The first is the copy ZeroTier's own app keeps
+    for the signed-in user, so joining works without administrator rights; the second is the
+    service's original, readable only when we already run as administrator or root."""
+    home = Path.home()
+    if os.name == "nt":
+        local = Path(os.environ.get("LOCALAPPDATA", home / "AppData" / "Local"))
+        data = Path(os.environ.get("ProgramData", r"C:\ProgramData"))
+        return [local / "ZeroTier" / "authtoken.secret", data / "ZeroTier" / "One" / "authtoken.secret"]
+    if sys.platform == "darwin":
+        return [home / "Library/Application Support/ZeroTier/One/authtoken.secret",
+                Path("/Library/Application Support/ZeroTier/One/authtoken.secret")]
+    return [home / ".zeroTierOneAuthToken", Path("/var/lib/zerotier-one/authtoken.secret")]
+
+
+def join_via_api(network: str) -> bool:
+    """Join through the service's local API, as ZeroTier's own app does: no administrator rights."""
+    import httpx
+
+    for f in token_files():
+        try:
+            token = f.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        try:
+            r = httpx.post(f"{API}/network/{network}", json={}, headers={"X-ZT1-Auth": token}, timeout=10)
+        except httpx.HTTPError:
+            return False  # the service is not answering: no other token will help
+        if r.status_code == 200:
+            return True
+    return False
+
+
+def manual_join_help(network: str) -> str:
+    admin = (f'  or in a PowerShell opened with "Run as administrator":\n'
+             f'    & "C:\\Program Files (x86)\\ZeroTier\\One\\zerotier-cli.bat" join {network}\n'
+             if os.name == "nt" else f"  or in a terminal:  sudo zerotier-cli join {network}\n")
+    return ("Could not join automatically: that needs administrator rights, and this terminal cannot ask\n"
+            "for them (an agent's terminal, for example). Join it yourself, it takes ten seconds:\n"
+            f"  ZeroTier app (tray icon / menu bar) > Join New Network > {network} > Join\n" + admin)
+
+
 def join_step(cli: list[str], network: str) -> list[str]:
     if os.name == "nt":
         return _elevated_windows(cli[0], [*cli[1:], "join", network])
@@ -109,13 +154,14 @@ def install() -> bool:
             print("ZeroTier is installed.")
             return True
         time.sleep(1)
-    print("ZeroTier was not installed" + ("" if ok else " (the installer failed or was cancelled)") +
-          ". Install it from https://www.zerotier.com/download/ and run this again.")
+    print("ZeroTier was not installed" + ("" if ok else " (the installer failed, was cancelled, or this terminal\n"
+          "cannot ask for administrator rights, as with an agent's terminal)") +
+          ".\nInstall it yourself from https://www.zerotier.com/download/ and run this again.")
     return False
 
 
 def wait_for_address(network: str, timeout_s: float = 300, poll_s: float = 3) -> str | None:
-    print(f"Joined {network}. Now authorize this computer: open {central_url(network)},\n"
+    print(f"Network {network}: authorize this computer: open {central_url(network)},\n"
           "find it in the Members list and tick Auth. Waiting for an address (Ctrl+C to stop)...")
     deadline = time.monotonic() + timeout_s
     try:
@@ -155,9 +201,10 @@ def ensure(network: str | None, assume_yes: bool) -> str | None:
         print(f"'{network}' is not a ZeroTier network ID (16 hex characters).")
         return None
     assert cli is not None
-    if not _run([join_step(cli, network)]):
-        print("Could not join the network (administrator rights were refused?).")
-        return None
+    # without administrator rights first; then the permission prompt; then a person does it by hand,
+    # and we wait for the address all the same, so whoever runs this can simply leave it running
+    if not join_via_api(network) and not _run([join_step(cli, network)]):
+        print(manual_join_help(network))
     return wait_for_address(network)
 
 
