@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 
 from .. import state
+from ..agents import resolve_command
 from ..config import INIT_TEMPLATE, config_path, load_config, toml_str
 from ..core.errors import Refused
 from ..net import discovery
@@ -38,7 +39,7 @@ AGENT_COMMANDS = {"claude": "claude", "codex": "codex", "antigravity": "agy"}  #
 
 def installed_agents() -> list[str]:
     """Agent kinds whose CLI is on this computer's PATH."""
-    return [kind for kind, command in AGENT_COMMANDS.items() if shutil.which(command)]
+    return [kind for kind, command in AGENT_COMMANDS.items() if resolve_command(command)]
 
 
 def cmd_setup(a: argparse.Namespace) -> None:

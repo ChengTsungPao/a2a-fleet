@@ -7,6 +7,7 @@ config. Code outside this package does the same from a module listed in
 """
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 from dataclasses import dataclass, field
@@ -81,6 +82,13 @@ def tail(path: Path, max_bytes: int = 16000) -> str:
         return f.read().decode("utf-8", errors="replace").strip()
 
 
+def known_locations(command: str) -> list[Path]:
+    """Where an agent CLI's own installer puts it. A terminal opened before the install, and so
+    a node started from it, does not have that folder on PATH yet."""
+    local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    return {"agy": [local / "agy" / "bin" / "agy.exe"]}.get(command, []) if sys.platform == "win32" else []
+
+
 def resolve_command(command: str) -> list[str] | None:
     """Find an executable for non-interactive use.
 
@@ -88,7 +96,7 @@ def resolve_command(command: str) -> list[str] | None:
     start directly, so they are launched through cmd.exe. Arguments we pass are
     fixed flags; user text never appears on the command line.
     """
-    path = shutil.which(command)
+    path = shutil.which(command) or next((str(p) for p in known_locations(command) if p.is_file()), None)
     if path is None:
         return None
     if sys.platform == "win32" and path.lower().endswith((".cmd", ".bat")):
