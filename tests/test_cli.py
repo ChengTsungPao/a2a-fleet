@@ -128,12 +128,17 @@ def test_setup_picks_the_overlay_address_and_saves_the_admin_token(tmp_path, cap
     monkeypatch.setattr(discovery, "overlay_address", lambda: None)
     out, _ = run(capsys, "--config", str(tmp_path / "other" / "fleet.toml"), "setup", "--workdir", str(tmp_path / "w2"))
     assert "No ZeroTier interface" in out and load_config(tmp_path / "other" / "fleet.toml").bind_host == "127.0.0.1"
-    # ZeroTier joined later: setup tells how to switch, and leaves fleet.toml alone
-    before = (tmp_path / "other" / "fleet.toml").read_bytes()
+    # ZeroTier joined later: running setup again (the install script does) switches the node over,
+    # keeping the old file beside it
+    other = tmp_path / "other" / "fleet.toml"
+    before = other.read_bytes()
     monkeypatch.setattr(discovery, "overlay_address", lambda: "10.9.8.6")
-    out, _ = run(capsys, "--config", str(tmp_path / "other" / "fleet.toml"), "setup")
-    assert 'bind_host = "10.9.8.6"' in out and 'public_url = "http://10.9.8.6:8765"' in out and "restart" in out
-    assert (tmp_path / "other" / "fleet.toml").read_bytes() == before
+    out, _ = run(capsys, "--config", str(other), "setup")
+    assert "ZeroTier address 10.9.8.6" in out and "Restart the node" in out
+    loaded = load_config(other)
+    assert (loaded.bind_host, loaded.public_url) == ("10.9.8.6", "http://10.9.8.6:8765")
+    assert [b.read_bytes() for b in other.parent.glob("fleet.toml.bak-*")] == [before]
+    assert "Updated" not in run(capsys, "--config", str(other), "setup")[0]  # nothing more to do
 
 
 def test_local_commands_need_no_environment_after_setup(node, capsys, monkeypatch):

@@ -22,6 +22,9 @@ from ..core.errors import Refused
 
 MAX_HOSTS = 4094  # refuse to walk anything larger than a /20
 DEFAULT_PORT = 8765
+# Setup takes the first free one of these (8765 is often taken, e.g. by Docker Desktop), and
+# discovery probes all of them, so a node on another port is still found without --host.
+SCAN_PORTS = (8765, 8766, 8767)
 
 
 @dataclass(frozen=True)
@@ -90,7 +93,7 @@ async def probe(client: httpx.AsyncClient, host: str, port: int) -> dict[str, An
 async def scan(subnets: list[str] | None = None, ports: list[int] | None = None,
                timeout: float = 1.0, concurrency: int = 128) -> list[dict[str, Any]]:
     """Probe every address; return the fleet nodes that answered."""
-    targets = [(h, p) for h in hosts_of(subnets) for p in (ports or [DEFAULT_PORT])]
+    targets = [(h, p) for h in hosts_of(subnets) for p in (ports or SCAN_PORTS)]
     gate = asyncio.Semaphore(concurrency)
     limits = httpx.Limits(max_connections=concurrency)
     async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=timeout), limits=limits) as client:
