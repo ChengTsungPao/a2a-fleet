@@ -85,8 +85,13 @@ def tail(path: Path, max_bytes: int = 16000) -> str:
 def known_locations(command: str) -> list[Path]:
     """Where an agent CLI's own installer puts it. A terminal opened before the install, and so
     a node started from it, does not have that folder on PATH yet."""
-    local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-    return {"agy": [local / "agy" / "bin" / "agy.exe"]}.get(command, []) if sys.platform == "win32" else []
+    home = Path.home()
+    if sys.platform != "win32":
+        return {"claude": [home / ".local" / "bin" / "claude"]}.get(command, [])
+    local = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+    return {"agy": [local / "agy" / "bin" / "agy.exe"],
+            "claude": [home / ".local" / "bin" / "claude.exe"],
+            "codex": [local / "Programs" / "OpenAI" / "Codex" / "bin" / "codex.exe"]}.get(command, [])
 
 
 def resolve_command(command: str) -> list[str] | None:

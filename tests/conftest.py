@@ -17,6 +17,19 @@ ADMIN, OPERATOR, VIEWER = "tok-admin", "tok-operator", "tok-viewer"
 PY = sys.executable
 
 
+@pytest.fixture(autouse=True)
+def setup_sees_free_ports_and_no_installed_agents(monkeypatch):
+    """`fleet setup` looks at this computer (busy ports, installed agent CLIs, the Antigravity app);
+    tests get a fixed picture instead, and tests about those checks fake their own."""
+    from a2a_fleet import agents
+    from a2a_fleet.cli import setup
+
+    monkeypatch.setattr(setup, "port_in_use", lambda host, port: False)
+    monkeypatch.setattr(setup, "installed_agents", lambda: [])
+    monkeypatch.setattr(setup, "antigravity_hint", lambda: None)
+    monkeypatch.setattr(agents, "known_locations", lambda command: [])
+
+
 def make_config(tmp_path, **overrides) -> Config:
     work = tmp_path / "work"
     work.mkdir(exist_ok=True)

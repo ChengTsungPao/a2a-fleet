@@ -16,7 +16,9 @@ import asyncio
 import json
 import os
 import platform
+import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -38,31 +40,100 @@ AGENT_COMMANDS = {"claude": "claude", "codex": "codex", "antigravity": "agy"}  #
 
 
 def installed_agents() -> list[str]:
-    """Agent kinds whose CLI is on this computer's PATH."""
+    """Agent kinds whose CLI is on this computer (on PATH or in its installer's folder)."""
     return [kind for kind, command in AGENT_COMMANDS.items() if resolve_command(command)]
+
+
+def antigravity_hint() -> str | None:
+    """The Antigravity app and its command-line tool `agy` install separately; fleet runs `agy`."""
+    if resolve_command("agy"):
+        return None
+    local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    apps = [local / "Programs" / "Antigravity", Path("/Applications/Antigravity.app")]
+    if not any(p.exists() for p in apps):
+        return None
+    return ("The Antigravity app is installed, but not its command-line tool `agy`, which is what fleet\n"
+            "runs. Install the agy CLI, then run `fleet setup` again to offer it here.")
+
+
+def port_in_use(host: str, port: int) -> bool:
+    """Something already answers there, or we could not listen there."""
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        if s.connect_ex((host, port)) == 0:
+            return True
+    try:
+        with socket.socket() as s:
+            s.bind((host, port))
+    except OSError:
+        return True
+    return False
+
+
+def pick_port(host: str, wanted: int | None) -> int:
+    """The given port, or the first free one that discovery scans (8765 is often taken, e.g. by Docker)."""
+    if wanted:
+        return wanted
+    for port in discovery.SCAN_PORTS:
+        if not port_in_use(host, port):
+            if port != discovery.DEFAULT_PORT:
+                print(f"Port {discovery.DEFAULT_PORT} is taken on {host}; using {port}.")
+            return port
+    sys.exit(f"Ports {', '.join(map(str, discovery.SCAN_PORTS))} are all taken on {host}; pass --port.")
+
+
+def repair(path: Path) -> list[str]:
+    """Bring an existing node up to date with this computer: what a first setup would have done
+    had ZeroTier and the agent CLIs been here then. Keeps a backup; returns what changed."""
+    cfg = load_config(path)
+    text = path.read_text(encoding="utf-8")
+    changes = []
+    overlay = discovery.overlay_address() if cfg.bind_host == "127.0.0.1" else None
+    if overlay:
+        url = f"public_url = {toml_str(f'http://{overlay}:{cfg.port}')}"
+        text = re.sub(r"(?m)^bind_host\s*=.*$", lambda m: f"bind_host = {toml_str(overlay)}", text, count=1)
+        if re.search(r"(?m)^public_url\s*=", text):
+            text = re.sub(r"(?m)^public_url\s*=.*$", lambda m: url, text, count=1)
+        else:
+            text = re.sub(r"(?m)^(port\s*=.*)$", lambda m: m.group(1) + "\n" + url, text, count=1)
+        changes.append(f"listen on the ZeroTier address {overlay} instead of 127.0.0.1")
+    configured = {ac.kind for ac in cfg.agents.values()}
+    for kind in installed_agents():
+        if kind in configured:
+            continue
+        block, commented = f'[agents.{kind}]\nkind = "{kind}"\n', f'# [agents.{kind}]\n# kind = "{kind}"\n'
+        # switch on the template's commented-out block, or add one at the end
+        text = text.replace(commented, block, 1) if commented in text else text.rstrip("\n") + "\n\n" + block
+        changes.append(f"offer the {kind} agent (its CLI is installed here)")
+    if changes:
+        backup = path.with_name(path.name + f".bak-{time.strftime('%Y%m%d-%H%M%S')}")
+        backup.write_bytes(path.read_bytes())
+        path.write_text(text, encoding="utf-8")
+        try:
+            load_config(path)
+        except Exception:
+            path.write_bytes(backup.read_bytes())
+            raise
+        changes.append(f"the previous file is kept as {backup.name}")
+    return changes
 
 
 def cmd_setup(a: argparse.Namespace) -> None:
     path = config_path(a.config)
-    if path.exists():
+    hint = antigravity_hint()
+    if path.exists():  # run again (the install script does): catch up with what changed on this computer
+        changes = repair(path)
         cfg = load_config(path)
         print(f"Already set up: node '{cfg.node_name}' at http://{cfg.bind_host}:{cfg.port}  ({path})")
-        configured = {ac.kind for ac in cfg.agents.values()}
-        missing = [k for k in installed_agents() if k not in configured]
-        if missing:  # installed after setup: say what to add, never rewrite fleet.toml
-            blocks = "".join(f'\n  [agents.{k}]\n  kind = "{k}"\n' for k in missing)
-            print(f"Installed here but not offered by this node: {', '.join(missing)}. Add to {path}:"
-                  f"{blocks}then restart the node.")
-        overlay = discovery.overlay_address() if cfg.bind_host == "127.0.0.1" else None
-        if overlay:  # set up before ZeroTier was joined: say how to switch, never rewrite fleet.toml
-            print(f"This node listens on 127.0.0.1 only, but this machine now has the ZeroTier address {overlay}.\n"
-                  f"To let other machines reach it, edit {path}:\n"
-                  f'  bind_host = "{overlay}"\n'
-                  f'  public_url = "http://{overlay}:{cfg.port}"\n'
-                  "then restart the node (stop `fleet serve` and start it again).\n"
-                  "Or delete that file and run `fleet setup` again (this issues a new admin token).")
-            return
-        print("Start it with `fleet serve`, then pair with `fleet pair`.")
+        if changes:
+            print("Updated the config to match this computer:\n" + "".join(f"  - {c}\n" for c in changes) +
+                  "Restart the node to use it (stop `fleet serve` and start it again).")
+        elif cfg.bind_host == "127.0.0.1":
+            print("It listens on 127.0.0.1 only: run `fleet zerotier <network id>`, then `fleet setup` again.")
+        else:
+            print("Start it with `fleet serve`, then pair with `fleet pair`.")
+        if hint:
+            print(hint)
         return
     bind = a.bind or discovery.overlay_address()
     # no ZeroTier yet: offer to install and join it, but only to someone at the keyboard (or when asked)
@@ -74,13 +145,14 @@ def cmd_setup(a: argparse.Namespace) -> None:
         print("No ZeroTier interface found: listening on 127.0.0.1 only, so other machines cannot reach\n"
               "this node. Run `fleet zerotier <network id>` to install ZeroTier and join, then\n"
               "`fleet setup` again to see how to switch; or pass --bind.\n")
+    port = pick_port(bind, a.port)
     workdir = Path(a.workdir or Path.home() / "fleet-work").resolve()
     workdir.mkdir(parents=True, exist_ok=True)
     wd = str(workdir).replace("\\", "/")
     name = a.node_name or platform.node().lower() or "node"
     text = INIT_TEMPLATE.format(node_name=toml_str(name), bind_host=toml_str(bind),
                                 workdir=toml_str(wd), workdir_glob=toml_str(wd + "/**"))
-    text = text.replace("port = 8765\n", f"port = {a.port}\npublic_url = {toml_str(f'http://{bind}:{a.port}')}\n", 1)
+    text = text.replace("port = 8765\n", f"port = {port}\npublic_url = {toml_str(f'http://{bind}:{port}')}\n", 1)
     agents = installed_agents()
     if "antigravity" in agents:  # in the template but commented out: switch it on when agy is here
         text = text.replace('# [agents.antigravity]\n# kind = "antigravity"\n', '[agents.antigravity]\nkind = "antigravity"\n', 1)
@@ -92,7 +164,7 @@ def cmd_setup(a: argparse.Namespace) -> None:
 
     print(f"Node '{cfg.node_name}' is set up.\n"
           f"  config      {path}\n"
-          f"  address     http://{bind}:{a.port}\n"
+          f"  address     http://{bind}:{port}\n"
           f"  work folder {wd}\n"
           f"  agents here {', '.join(agents) or 'none found (install claude, codex or agy to run tasks here)'}\n"
           f"  admin token {token}\n"
@@ -102,6 +174,8 @@ def cmd_setup(a: argparse.Namespace) -> None:
           "  2. fleet pair                  on a machine already in the fleet, to get a code\n"
           "     fleet pair <code>           here, to join it\n"
           "  3. fleet connect claude        let Claude Code (or codex, antigravity, ...) use the fleet")
+    if hint:
+        print("\n" + hint)
 
 
 def cmd_up(a: argparse.Namespace) -> None:
@@ -126,7 +200,7 @@ def cmd_up(a: argparse.Namespace) -> None:
 
 # ---- discover ----
 def _scan(a: argparse.Namespace) -> list[dict]:
-    ports = a.port or [discovery.DEFAULT_PORT]
+    ports = a.port or list(discovery.SCAN_PORTS)
     try:
         return asyncio.run(discovery.scan(a.subnet or None, ports))
     except Refused as e:
@@ -283,7 +357,7 @@ def register(sub: argparse._SubParsersAction) -> None:
         p.add_argument("--node-name")
         p.add_argument("--workdir", help="folder tasks may work in (default: ~/fleet-work)")
         p.add_argument("--bind", help="IP to listen on (default: this machine's ZeroTier address)")
-        p.add_argument("--port", type=int, default=discovery.DEFAULT_PORT)
+        p.add_argument("--port", type=int, help="port to listen on (default: the first free of 8765-8767)")
         z = p.add_mutually_exclusive_group()
         z.add_argument("--zerotier", metavar="NETWORK_ID",
                        help="install ZeroTier if missing and join this network, without asking")
@@ -300,7 +374,7 @@ def register(sub: argparse._SubParsersAction) -> None:
 
     def scan_args(p: argparse.ArgumentParser) -> None:
         p.add_argument("--subnet", action="append", help="scan this subnet instead of the ZeroTier one (repeatable)")
-        p.add_argument("--port", type=int, action="append", help="port to probe (default 8765; repeatable)")
+        p.add_argument("--port", type=int, action="append", help="port to probe (default 8765-8767; repeatable)")
 
     zerotier.register(sub)
 
