@@ -28,7 +28,7 @@ ALLOWED = {
     "entry": {"conversations", "net", "core", "auth", "config", "models"},
     # app is the only part that may know pc_remote: it mounts it when it is installed
     "app": {"entry", "conversations", "net", "core", "bots", "pool", "plugins", "auth", "config", "pc_remote"},
-    "cli": {"app", "entry", "net", "core", "auth", "config", "state"},  # the program's main: assembles everything
+    "cli": {"app", "entry", "net", "core", "agents", "auth", "config", "state"},  # the program's main: assembles everything
 }
 
 
