@@ -132,7 +132,7 @@ flowchart TB
 
 前提：兩台電腦都加入同一個 [ZeroTier](https://www.zerotier.com/) 網路，而且在 [ZeroTier Central](https://my.zerotier.com/) 的網路成員列表裡**勾選授權（Auth）**每一台；沒授權的成員拿不到 ZeroTier 位址。要從**手機**開網頁，手機也要裝 ZeroTier App、加入同一個網路並同樣被授權。要在某台跑哪個 agent，那台就要裝好並登入該 CLI（`claude`、`codex`、`agy`）。
 
-還沒裝 ZeroTier 也沒關係：`fleet setup` 找不到 ZeroTier 位址時會問要不要**順便安裝並加入網路**（Enter = 要，再貼上 16 碼的 network ID），然後等你在 ZeroTier Central 勾 Auth、拿到位址才繼續。安裝與加入需要系統管理員權限：Windows 會跳出 UAC 視窗，macOS / Linux 會用 sudo 問密碼。不想被問就加 `--no-zerotier`；不在鍵盤前（例如由 agent 代跑）就直接指定：`.\install.ps1 --zerotier <network id>`。之後也可以單獨跑 `fleet zerotier <network id>`。都不裝的話只會聽 `127.0.0.1`，其他機器連不到（補救方式見 [7.2](#72-配對與網路)）。
+還沒裝 ZeroTier 也沒關係：`fleet setup` 找不到 ZeroTier 位址時會問要不要**順便安裝並加入網路**（Enter = 要，再貼上 16 碼的 network ID），然後等你在 ZeroTier Central 勾 Auth、拿到位址才繼續。安裝需要系統管理員權限：Windows 會跳出 UAC 視窗，macOS / Linux 會用 sudo 問密碼。加入網路則先走 ZeroTier 本機 API（用 ZeroTier App 替使用者存的 token，不用管理員權限）；不行才跳 UAC / sudo；連這也不行（例如 agent 的 terminal 跳不出 UAC）就印出手動步驟（ZeroTier App → Join New Network），並繼續等位址，人做完就接著跑。不想被問就加 `--no-zerotier`；不在鍵盤前（例如由 agent 代跑）就直接指定：`.\install.ps1 --zerotier <network id>`。之後也可以單獨跑 `fleet zerotier <network id>`。都不裝的話只會聽 `127.0.0.1`，其他機器連不到（補救方式見 [7.2](#72-配對與網路)）。
 
 ### 2.1 每台電腦：安裝
 
