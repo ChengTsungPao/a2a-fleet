@@ -128,10 +128,13 @@ def _row(t: dict[str, Any]) -> str:
 
 def cmd_nodes(a: argparse.Namespace) -> None:
     for n in _call(_client(a), "GET", "/nodes"):
-        agents = ", ".join(x["name"] for x in n.get("agents", []) if x["available"])
+        # configured but not usable shows too: "agents: -" alone gave no clue why (CLI not installed)
+        agents = ", ".join(x["name"] if x["available"] else f"{x['name']} (not installed)"
+                           for x in n.get("agents", []))
         state = "online " if n.get("online") else "OFFLINE"
+        up = f"  up since {time.strftime('%m-%d %H:%M', time.localtime(n['started_at']))}" if n.get("started_at") else ""
         print(f"{n['name']:<16} {state}  running={n.get('running', '-')} queued={n.get('queued', '-')}"
-              f"  agents: {agents or n.get('error', '-')}")
+              f"  agents: {agents or n.get('error', '-')}{up}")
 
 
 def cmd_run(a: argparse.Namespace) -> None:

@@ -149,9 +149,12 @@ gh repo clone ChengTsungPao/a2a-fleet && cd a2a-fleet && ./install.sh
 安裝程式會：裝 [uv](https://docs.astral.sh/uv/)（若沒有）→ 安裝 `fleet` 與 `pc-remote` 指令 → 執行 `fleet setup`。`fleet setup` 會自動：
 
 - 找到這台的 ZeroTier 位址並只在那個位址上提供服務（沒有就問要不要安裝並加入，見上）；
+- 選一個沒被佔用的埠（8765，被佔用就用 8766、8767）；
 - 建立工作目錄（預設 `~/fleet-work`，agent 只能在這裡面工作）；
-- 寫好設定檔 `~/.a2a-fleet/fleet.toml`；
+- 寫好設定檔 `~/.a2a-fleet/fleet.toml`，並啟用這台已安裝的 agent（`claude`、`codex`、`agy`，不在 PATH 上也會到各自的安裝資料夾找）；
 - 產生 admin token，印出一次，並存在本機（設定檔旁的 `~/.a2a-fleet/admin.token`）讓 `fleet` 指令免設定。**用瀏覽器或手機登入網頁時貼的就是這個 admin token**；忘了就打開那個檔案看。
+
+**之後有變動（加入了 ZeroTier、裝了新的 agent）就再跑一次安裝 script。** 已設定過的節點會被補到跟這台電腦一致：改聽 ZeroTier 位址、啟用新裝的 agent，舊設定檔留成 `fleet.toml.bak-*`，admin token 不變；改完重啟節點即可。
 
 接著開一個新的 terminal：
 
@@ -298,7 +301,7 @@ fleet audit-verify                                           # 驗證稽核鏈
 
 ### 4.3 在瀏覽器（電腦或手機）
 
-開 `http://<這台的 ZeroTier 位址>:8765/`，貼上 token 登入：自己用時貼 `fleet setup` 印出的 admin token（存在 `~/.a2a-fleet/admin.token`）。手機要先裝 ZeroTier App 並加入、授權（見第 2 節的前提）才連得到。
+開 `http://<這台的 ZeroTier 位址>:8765/`（8765 被佔用時 setup 會改用 8766 或 8767，以 setup 印出的位址為準），貼上 token 登入：自己用時貼 `fleet setup` 印出的 admin token（存在 `~/.a2a-fleet/admin.token`）。手機要先裝 ZeroTier App 並加入、授權（見第 2 節的前提）才連得到。
 
 | 分頁 | 做什麼 |
 |---|---|
@@ -456,7 +459,10 @@ flowchart LR
 | 自動探索只認 ZeroTier 介面 | Tailscale（/32 位址）找不到對方 | `fleet pair <code> --host <ip>` |
 | 探索只問預設 port | 對方用了別的 port 就找不到 | `--port <n>`，或 `--host <ip>:<port>` |
 | 服務本身是 HTTP | 不能直接暴露在公開網路 | 只在 ZeroTier 內用；雲端 hub 要放在 TLS 後面 |
-| `fleet setup` 找不到 ZeroTier 時只聽 `127.0.0.1` | 別台連不到 | 用 `fleet zerotier <network id>` 安裝並加入（或自己加入）後，編輯 `~/.a2a-fleet/fleet.toml` 把 `bind_host` 與 `public_url` 都改成 ZeroTier 位址，再重啟節點（再跑一次 `fleet setup` 會印出要改的兩行）；或刪掉設定檔重跑 `fleet setup`（會發新的 admin token）。設定檔已存在時 `fleet setup --bind <ip>` **不會**改它 |
+| `fleet setup` 找不到 ZeroTier 時只聽 `127.0.0.1` | 別台連不到 | 用 `fleet zerotier <network id>` 安裝並加入（或自己加入）後，**再跑一次安裝 script 或 `fleet setup`**：它會把 `bind_host`、`public_url` 改成 ZeroTier 位址（舊檔留成 `fleet.toml.bak-*`），再重啟節點 |
+| 之後才裝的 agent CLI | 節點不會自己發現 | 再跑一次安裝 script 或 `fleet setup`：已安裝的 `claude`、`codex`、`agy` 會補進設定（同樣留備份），再重啟節點。`fleet nodes` 會把設定了但沒裝的 agent 標成 `(not installed)` |
+| Antigravity 的 App 與命令列工具 `agy` 分開安裝 | 只裝 App 時節點沒有 antigravity | 安裝 `agy` CLI；`fleet setup` 看到只有 App 時會提醒 |
+| 8765 可能被別的程式佔用（例如 Docker Desktop） | — | `fleet setup` 自動改用 8766 或 8767；探索與配對會掃這三個埠，不用加 `--host` |
 | 筆電闔蓋會睡眠 | 節點離線 | 電源設定改成「闔上蓋子：不做任何動作」；討論室會等它回來 |
 
 ### 7.3 權限與審批

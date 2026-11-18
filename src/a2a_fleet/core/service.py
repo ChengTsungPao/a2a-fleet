@@ -65,6 +65,7 @@ def whole_characters(data: bytes, at_start_of_file: bool, at_end_of_file: bool) 
 class FleetService:
     def __init__(self, cfg: Config):
         self.cfg = cfg
+        self.started_at = time.time()  # reported, so a peer can tell whether this node was restarted
         self.log_dir = Path(cfg.data_dir) / "logs"
         self.log_dir.mkdir(parents=True, exist_ok=True)
         self.store = open_store(cfg)
@@ -237,7 +238,7 @@ class FleetService:
     def node_info(self) -> dict[str, Any]:
         counts = self.store.count_by_status()
         return {
-            "name": self.cfg.node_name, "version": __version__, "online": True,
+            "name": self.cfg.node_name, "version": __version__, "online": True, "started_at": self.started_at,
             "kind": self.cfg.node_kind, "url": self.cfg.public_url,
             "labels": sorted({*self.cfg.labels, platform.system().lower(), self.cfg.node_kind}),
             "cloud": self.cfg.cloud.model_dump() if self.cfg.cloud else None,
