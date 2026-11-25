@@ -2,12 +2,11 @@
 // tasks that resume it), a task on its own, or a conversation between agents (a room or a
 // direct line). Turns that wait for an approval are listed first, decidable in one tap.
 
-import { ACTIVE, ago, api, can, confirmButton, dur, every, fill, forgetNodes, guard, h, hasArmed, meta, nodes,
+import { ACTIVE, ago, api, can, confirmButton, cost, dur, every, fill, forgetNodes, guard, h, hasArmed, meta, nodes,
          onlineNodes, option, pill, prefs, submitOnCtrlEnter, taskHref, tasksAcross, toast } from "../lib.js";
 
 const FILTERS = [["all", "All"], ["running", "Running"], ["done", "Finished"]];
-const cost = (t) => t.cost_usd ?? t.meta?.total_cost_usd ?? null;
-export const threadHref = (node, key) => `#/work/${encodeURIComponent(node)}/${encodeURIComponent(key)}`;
+const threadHref = (node, key) => `#/work/${encodeURIComponent(node)}/${encodeURIComponent(key)}`;
 // The thread a task belongs to, as the node computes it (see FleetService.thread_key).
 export function threadOf(t) {
   const room = t.packet.labels?.conversation;

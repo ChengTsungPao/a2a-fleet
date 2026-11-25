@@ -37,6 +37,7 @@ h2 { font-size: 13px; margin: 20px 0 8px; color: var(--muted); font-weight: 600;
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--fg); text-decoration: none; }
 .who { font-size: 13px; color: var(--muted); }
 .who button, .who a { margin-left: 8px; }
+.who a { color: var(--accent); font-weight: 500; text-decoration: none; }  /* looks like the Sign out button next to it */
 
 .tabs { position: fixed; inset: auto 0 0; z-index: 5; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
   height: calc(var(--tabs-h) + env(safe-area-inset-bottom, 0px)); padding-bottom: env(safe-area-inset-bottom, 0px);
