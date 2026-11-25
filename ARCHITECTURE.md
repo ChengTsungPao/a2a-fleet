@@ -820,6 +820,8 @@ flowchart LR
 
 沒有 build 步驟，所以由測試把關：`tests/test_web_assets.py` 用 `node --check` 檢查每個 script 的語法，並確認每個 view 都有被路由引用。
 
+快取：首頁不快取；`app.js` 與 `style.css` 從 `/static/<版本>/` 載入，版本是 UI 檔案內容的雜湊，所以升級後網址就變了，view 模組的相對 import 也跟著換到新網址。所有靜態檔都帶 `Cache-Control: no-cache`（沒變時只回 304）。實測過沒有這兩項時，手機在升級後拿到新首頁卻繼續跑舊的 `app.js`／`style.css`：沒有對話、分頁擠在左邊、點 Fleet 變回舊畫面。圖示與 manifest 留在固定的 `/static/` 網址。
+
 ## 11. UI / UX 設計
 
 ### 11.1 設計原則

@@ -70,3 +70,47 @@ def test_work_is_the_one_place_for_tasks_sessions_rooms_and_approvals():
     app = (SRC / "a2a_fleet/web/app.js").read_text(encoding="utf-8")
     for old in ("approvals", "sessions", "tasks", "rooms"):  # old links still land somewhere
         assert f"{old}:" in app.split("const FOLDED")[1].splitlines()[0]
+
+
+def test_ui_files_are_revalidated_so_an_upgrade_reaches_phones(tmp_path):
+    """Without Cache-Control a browser kept the old app.js and style.css after an upgrade."""
+    from conftest import make_config
+    from fastapi.testclient import TestClient
+
+    from a2a_fleet.app import create_app
+
+    with TestClient(create_app(make_config(tmp_path))) as c:
+        for path in ("/static/app.js", "/static/style.css", "/static/views/work.js", "/remote/", "/remote/app.js"):
+            r = c.get(path)
+            assert r.status_code == 200 and r.headers["cache-control"] == "no-cache", path
+        etag = c.get("/static/app.js").headers["etag"]
+        assert c.get("/static/app.js", headers={"If-None-Match": etag}).status_code == 304  # unchanged: nothing resent
+
+
+def test_the_page_loads_its_code_from_an_address_that_changes_with_it(tmp_path, monkeypatch):
+    """A browser that cached app.js before it carried Cache-Control keeps it; a new address
+    (and so its module imports, which resolve relative to it) is the only way past that."""
+    import re
+    import shutil
+
+    from conftest import make_config
+    from fastapi.testclient import TestClient
+
+    from a2a_fleet import app as app_module
+
+    with TestClient(app_module.create_app(make_config(tmp_path))) as c:
+        page = c.get("/")
+        assert page.headers["cache-control"] == "no-cache"
+        script = re.search(r'src="(/static/[0-9a-f]{12}/app\.js)"', page.text).group(1)
+        style = re.search(r'href="(/static/[0-9a-f]{12}/style\.css)"', page.text).group(1)
+        base = script.rsplit("/", 1)[0]
+        for path in (script, style, base + "/views/work.js", base + "/lib.js"):
+            r = c.get(path)
+            assert r.status_code == 200 and r.headers["cache-control"] == "no-cache", path
+        assert 'href="/static/manifest.webmanifest"' in page.text  # icons and manifest keep their address
+    copy = tmp_path / "web"
+    shutil.copytree(SRC / "a2a_fleet/web", copy)
+    monkeypatch.setattr(app_module, "WEB_DIR", copy)
+    before = app_module.asset_version()
+    (copy / "app.js").write_text((copy / "app.js").read_text(encoding="utf-8") + "\n// changed\n", encoding="utf-8")
+    assert app_module.asset_version() != before

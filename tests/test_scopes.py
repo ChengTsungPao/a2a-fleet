@@ -127,7 +127,8 @@ def _mcp(client, token, method, params=None):
 def test_every_route_and_tool_checks_its_scope(setup, who, caplog):
     client, ids = setup
     routes, mounts = _routes(client.app)
-    assert mounts - {""} <= UI, mounts  # "" is the MCP app, checked below
+    # "" is the MCP app, checked below; /static/<version> serves the same files as /static
+    assert {m for m in mounts - {""} if not m.startswith("/static/")} <= UI, mounts
     wrong = []
 
     if who == "anonymous":

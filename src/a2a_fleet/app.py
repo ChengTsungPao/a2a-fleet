@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import inspect
 import logging
 from contextlib import asynccontextmanager
@@ -10,7 +11,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from mcp.server.transport_security import TransportSecuritySettings
 
@@ -28,6 +29,29 @@ from .net.pairing import PairingManager
 
 WEB_DIR = Path(__file__).parent / "web"
 log = logging.getLogger("a2a_fleet.app")
+
+
+def asset_version() -> str:
+    """A short hash of the UI's files. The page loads its script and stylesheet from
+    /static/<version>/, so an upgrade changes their address and no browser can keep running
+    the old ones (a cache filled before the files carried Cache-Control would otherwise win)."""
+    digest = hashlib.sha256()
+    for f in sorted(p for p in WEB_DIR.rglob("*") if p.is_file()):
+        digest.update(f.relative_to(WEB_DIR).as_posix().encode() + b"\0" + f.read_bytes())
+    return digest.hexdigest()[:12]
+
+
+class RevalidatedStatic(StaticFiles):
+    """The UI's files, asked for again on every load (an unchanged file costs a 304).
+
+    Without a Cache-Control header a browser picks its own freshness from Last-Modified
+    and keeps the old scripts after an upgrade: a phone showed the new page with the old
+    app.js and style.css."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 class FleetApp(AuthMiddleware):
@@ -148,9 +172,14 @@ def create_app(cfg: Config, link_http: httpx.AsyncClient | None = None) -> Fleet
     async def healthz() -> dict[str, str]:
         return {"status": "ok", "node": cfg.node_name}
 
+    assets = f"/static/{asset_version()}"
+    page = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    page = page.replace('href="/static/style.css"', f'href="{assets}/style.css"').replace(
+        'src="/static/app.js"', f'src="{assets}/app.js"')
+
     @app.get("/", include_in_schema=False)
-    async def index() -> FileResponse:
-        return FileResponse(WEB_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+    async def index() -> HTMLResponse:
+        return HTMLResponse(page, headers={"Cache-Control": "no-cache"})
 
     # Home-screen and web-app wrappers (e.g. Hermit, iOS) look for a PNG at these fixed
     # addresses rather than reading the page; they cannot use the SVG icon.
@@ -163,7 +192,9 @@ def create_app(cfg: Config, link_http: httpx.AsyncClient | None = None) -> Fleet
     async def touch_icon() -> FileResponse:
         return FileResponse(WEB_DIR / "apple-touch-icon.png", media_type="image/png")
 
-    app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
+    # the versioned address first: the plain /static mount would otherwise claim it
+    app.mount(assets, RevalidatedStatic(directory=WEB_DIR), name="assets")
+    app.mount("/static", RevalidatedStatic(directory=WEB_DIR), name="static")  # icons, manifest, old pages
     app.mount("/", mcp_app)  # serves /mcp
 
     outer = FleetApp(app, authenticator)
