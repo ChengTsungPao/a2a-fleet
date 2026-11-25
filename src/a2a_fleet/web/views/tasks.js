@@ -1,10 +1,7 @@
 // One task: its result, live log and actions. Lists of tasks live in Work (views/work.js).
 
-import { ACTIVE, ago, api, can, confirmButton, dur, every, fill, guard, h, hasArmed, meta, pill, prefs, toast } from "../lib.js";
+import { ACTIVE, ago, api, can, confirmButton, cost, dur, every, fill, guard, h, hasArmed, meta, pill, prefs, toast } from "../lib.js";
 import { threadOf } from "./work.js";
-
-// What the run cost, for any harness; tasks stored before cost_usd existed kept it in meta.
-const cost = (t) => t.cost_usd ?? t.meta?.total_cost_usd ?? null;
 
 // Turn agent event streams (Claude stream-json, Codex --json, Antigravity stream-json) into readable lines.
 function prettyLine(line) {

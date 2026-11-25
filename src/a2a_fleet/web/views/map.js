@@ -13,7 +13,7 @@ function svg(tag, attrs = {}, ...kids) {
 }
 
 // Turn the node list into a graph: nodes (known, one-hop, cloud placeholder) and undirected links.
-export function buildGraph(list) {
+function buildGraph(list) {
   const byName = new Map(list.map((n) => [n.name, { ...n, known: true }]));
   const links = new Map();
   for (const n of list) {

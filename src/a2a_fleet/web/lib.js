@@ -130,6 +130,8 @@ export const ago = (ts) => {
   return new Date(ts * 1000).toLocaleDateString();
 };
 export const seconds = (s) => (s < 60 ? Math.round(s) + "s" : s < 3600 ? Math.floor(s / 60) + "m " + Math.round(s % 60) + "s" : (s / 3600).toFixed(1) + "h");
+// What a task's run cost, for any harness; tasks stored before cost_usd existed kept it in meta.
+export const cost = (t) => t.cost_usd ?? t.meta?.total_cost_usd ?? null;
 export const dur = (t) => (t.started_at ? seconds((t.finished_at || Date.now() / 1000) - t.started_at) : null);
 export const taskHref = (t) => `#/tasks/${t.id}/${encodeURIComponent(t.node)}`;
 

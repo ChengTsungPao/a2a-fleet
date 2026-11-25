@@ -12,8 +12,10 @@ import { view as audit } from "./views/audit.js";
 import { view as compose } from "./views/compose.js";
 
 const ROUTES = { work, fleet, map, rooms, tasks, audit, new: compose };
-// Pages folded into Work: old links (bookmarks, notifications, home-screen tiles) still land somewhere useful.
-const FOLDED = { approvals: true, sessions: true, tasks: false, rooms: false };  // false: only the bare list moved
+// Old links (bookmarks, home-screen tiles) to pages that are now part of Work. Single tasks and
+// conversations keep their own pages, so only the bare lists of those two move.
+const movedToWork = (name, args) =>
+  name === "approvals" || name === "sessions" || ((name === "tasks" || name === "rooms") && !args.length);
 // The tab a page belongs to: everything about tasks, sessions and conversations is Work.
 const tabOf = (name) => (name === "fleet" || name === "map" || name === "audit" ? name : "work");
 
@@ -69,7 +71,7 @@ async function route() {
   const view = $("#view");
   const [path, query] = (location.hash.slice(2) || "work").split("?");
   const [name, ...args] = path.split("/").map(decodeURIComponent);
-  if (name in FOLDED && (FOLDED[name] || !args.length)) { location.replace("#/work"); return; }
+  if (movedToWork(name, args)) { location.replace("#/work"); return; }
   const signedIn = !!prefs.get("token");
   document.querySelectorAll(".tabs a").forEach((a) =>
     a.dataset.tab === tabOf(name) ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
@@ -83,7 +85,8 @@ async function route() {
 
   try {
     if (!session.me) session.me = await api("/me");
-    fill($("#whoami"), `${session.me.name} · ${session.me.role}`, h("a", { href: "#/audit", class: "small" }, "Audit"),
+    const me = session.me;
+    fill($("#whoami"), me.name === me.role ? me.name : `${me.name} · ${me.role}`, h("a", { href: "#/audit", class: "small" }, "Audit"),
       h("button", { class: "link", onclick: signOut }, "Sign out"));
     const render = (...kids) => { if (isCurrent(gen)) fill(view, kids); };
     await (ROUTES[name] || work)(render, args, new URLSearchParams(query || ""));
