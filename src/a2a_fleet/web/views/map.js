@@ -123,7 +123,7 @@ function details(n, graph) {
         n.labels.filter((l) => l !== n.kind).map((l) => h("span", { class: "chip label" }, "#" + l))),
       meta("Connected to: " + (linked.join(", ") || "nothing yet")),
       h("div", { class: "actions" },
-        h("button", { onclick: () => { prefs.set("f.node", n.name); location.hash = "#/tasks"; } }, "Tasks on this node"),
+        h("button", { onclick: () => { prefs.set("w.node", n.name); location.hash = "#/work"; } }, "Work on this node"),
         remoteHref(n) ? h("a", { class: "btn", href: remoteHref(n) }, "Control this PC") : null),
     ] : meta(n.error || "unreachable"));
 }
