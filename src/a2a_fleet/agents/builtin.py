@@ -20,6 +20,17 @@ def _json_lines(path: Path) -> Iterator[dict[str, Any]]:
                     continue
 
 
+def _denied(agent: str, actions: list[str], flag: str, said: str) -> str:
+    """Why a run that was refused a permission did not do the job. A headless agent has nobody to
+    ask, so it stops (Antigravity in its default request-review mode) or works around it."""
+    names = ", ".join(dict.fromkeys(actions)) or "an action"
+    return ((said.strip() + "\n\n") if said.strip() else "") + (
+        f"{agent} was not allowed to: {names}. Nobody can approve it while fleet runs it, so the task "
+        f"did not finish. To let it act on its own, add to this node's fleet.toml:\n"
+        f"  [agents.<name>]\n  extra_args = [{flag}]\nand restart the node (it then runs commands and edits "
+        f"files without asking).")
+
+
 class _CliAdapter(AgentAdapter):
     default_command = ""
 
@@ -58,8 +69,13 @@ class ClaudeAdapter(_CliAdapter):
             return AgentResult(False, tail(stderr) or tail(stdout) or "agent produced no result", session)
         meta = {k: result[k] for k in ("total_cost_usd", "num_turns", "duration_ms") if k in result}
         ok = exit_code == 0 and not result.get("is_error")
-        return AgentResult(ok, str(result.get("result") or result.get("subtype") or ""), session, meta,
-                           cost_usd=result.get("total_cost_usd"))
+        summary = str(result.get("result") or result.get("subtype") or "")
+        denials = result.get("permission_denials") or []
+        if denials:
+            ok = False
+            summary = _denied("Claude Code", [d.get("tool_name", "") for d in denials if isinstance(d, dict)],
+                              '"--permission-mode", "bypassPermissions"', summary)
+        return AgentResult(ok, summary, session, meta, cost_usd=result.get("total_cost_usd"))
 
 
 @register("codex")
@@ -118,6 +134,11 @@ class AntigravityAdapter(_CliAdapter):
         ok = exit_code == 0 and result.get("status") == "SUCCESS"
         text = str(result.get("response") or result.get("error") or "").strip()
         meta = {k: result[k] for k in ("num_turns", "duration_seconds") if k in result}
+        denied = result.get("denied_actions") or []
+        if denied:  # seen live: status SUCCESS, an empty response, and nothing done
+            ok = False
+            text = _denied("Antigravity", [d.get("display_name") or d.get("action", "") for d in denied if isinstance(d, dict)],
+                           '"--dangerously-skip-permissions"', text)
         return AgentResult(ok, text, session, meta)
 
 

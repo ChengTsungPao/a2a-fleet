@@ -187,6 +187,37 @@ def test_antigravity_adapter_reads_its_event_stream(tmp_path):
     assert not bad.ok and bad.summary == "empty prompt"
     out.write_text("")
     assert not adapter.parse(out, err, 1).ok
+    # seen live: in its default request-review mode a refused action ends the run with SUCCESS and no text
+    out.write_text('{"event":"result","result":{"conversation_id":"c9","status":"SUCCESS","response":"",'
+                   '"denied_actions":[{"action":"read_file","display_name":"ReadFile"}]}}\n')
+    denied = adapter.parse(out, err, 0)
+    assert not denied.ok and "not allowed to: ReadFile" in denied.summary
+    assert '"--dangerously-skip-permissions"' in denied.summary
+
+
+def test_claude_adapter_fails_a_run_that_was_refused_permissions(tmp_path):
+    from a2a_fleet.agents import load_adapters
+    from a2a_fleet.config import AgentConfig
+
+    adapter = load_adapters({"c": AgentConfig(kind="claude", command=PY)})["c"]
+    out, err = tmp_path / "o", tmp_path / "e"
+    err.write_text("")
+    out.write_text('{"type":"result","subtype":"success","is_error":false,"result":"I could not run it.","session_id":"s1",'
+                   '"permission_denials":[{"tool_name":"Bash","tool_use_id":"t1","tool_input":{}}]}\n')
+    r = adapter.parse(out, err, 0)
+    assert not r.ok and r.session_id == "s1"
+    assert r.summary.startswith("I could not run it.") and "not allowed to: Bash" in r.summary
+    out.write_text('{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"s1","permission_denials":[]}\n')
+    assert adapter.parse(out, err, 0).ok
+
+
+def test_a_run_that_did_not_finish_is_not_reported_as_exit_code_0(svc, operator, monkeypatch):
+    from a2a_fleet.agents import AgentResult
+
+    adapter = svc.adapters["echo"]
+    monkeypatch.setattr(adapter, "parse", lambda out, err, code: AgentResult(False, "refused", None))
+    t = wait_done(svc, svc.submit(P(instruction="x"), operator).id)
+    assert t.status is TaskStatus.FAILED and t.error == "the agent stopped without finishing; see the result"
 
 
 def _waiting_for(svc, task_id, holder, timeout=10):
