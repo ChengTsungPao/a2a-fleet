@@ -261,3 +261,22 @@ def test_threads_flag_turns_waiting_for_approval(svc, operator):
     t = svc.submit(P(instruction="deploy it", resume_session="s3"), operator)  # the "risky" rule
     row = next(r for r in svc.threads() if r["key"] == "echo:s3")
     assert row["pending_approval"] == [t.id] and row["last_status"] == "pending_approval"
+
+
+def test_a_queued_task_whose_agent_is_gone_fails_and_frees_its_session(svc, operator):
+    holder = svc.submit(P(agent="sleep", instruction="x", resume_session="s5"), operator).id
+    wait_status(svc, holder, TaskStatus.RUNNING)
+    gone = svc.submit(P(agent="sleep", instruction="y", resume_session="s5"), operator).id
+    _waiting_for(svc, gone, holder)
+    after = svc.submit(P(agent="sleep", instruction="z", resume_session="s5"), operator).id
+    _waiting_for(svc, after, holder)
+    del svc.adapters["sleep"]  # as if the config dropped the agent while these waited
+    svc.cancel(holder, operator)
+    for t in (gone, after):
+        done = wait_done(svc, t)
+        assert done.status is TaskStatus.FAILED and "KeyError" in done.error
+    for _ in range(100):  # the status is saved a moment before the session is released
+        if not svc._session_holder:
+            break
+        time.sleep(0.02)
+    assert not svc._session_holder

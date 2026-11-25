@@ -290,10 +290,12 @@ class FleetService:
         if claimed is None:
             return  # cancelled while queued
         task, cancel = claimed
-        adapter = self.adapters[task.packet.agent]
         out, err = self._log_path(task_id, "stdout"), self._log_path(task_id, "stderr")
-        timeout = task.packet.timeout_s or adapter.cfg.timeout_s or self.cfg.default_timeout_s
         try:
+            # inside the try: an agent removed from the config since the task was queued must
+            # fail the task (and free its session), not leave it running forever
+            adapter = self.adapters[task.packet.agent]
+            timeout = task.packet.timeout_s or adapter.cfg.timeout_s or self.cfg.default_timeout_s
             prompt = self.memory.build_prompt(task.packet.instruction, task.packet.memory_ref)
             inv = adapter.build(task, prompt)
             env = {**UTF8_ENV, **self._agent_environ(), **inv.env, "FLEET_TASK_ID": task.id, "FLEET_NODE": task.node}
@@ -391,8 +393,9 @@ class FleetService:
     def thread_key(task: Task) -> str:
         """The thread a task belongs to: its agent session, or the task alone when the agent
         reported none (yet). A session is started by a task without `resume_session` (its id
-        is known once the agent reports it) and continued by tasks that pass that id back."""
-        sid = task.session_id or task.packet.resume_session
+        is known once the agent reports it) and continued by tasks that pass that id back; a
+        continuing turn stays with the session it continued (the same key the session lock uses)."""
+        sid = task.packet.resume_session or task.session_id
         return f"{task.packet.agent}:{sid}" if sid else f"task:{task.id}"
 
     def _thread_tasks(self, limit: int) -> dict[str, list[Task]]:
