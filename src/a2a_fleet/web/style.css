@@ -38,7 +38,7 @@ h2 { font-size: 13px; margin: 20px 0 8px; color: var(--muted); font-weight: 600;
 .who { font-size: 13px; color: var(--muted); }
 .who button { margin-left: 8px; }
 
-.tabs { position: fixed; inset: auto 0 0; z-index: 5; display: grid; grid-template-columns: repeat(6, 1fr);
+.tabs { position: fixed; inset: auto 0 0; z-index: 5; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
   height: calc(var(--tabs-h) + env(safe-area-inset-bottom, 0px)); padding-bottom: env(safe-area-inset-bottom, 0px);
   background: var(--surface); border-top: 1px solid var(--line); }
 .tabs a { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
@@ -65,6 +65,8 @@ a.card:active { background: var(--sunk); }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 .chip { font-size: 12px; padding: 2px 9px; border-radius: 999px; background: var(--sunk); color: var(--muted); border: 0; }
 button.chip { font: inherit; font-size: 13px; padding: 6px 12px; cursor: pointer; color: var(--fg); }
+a.chip { display: inline-flex; align-items: center; min-height: 44px; font-size: 13px; padding: 0 12px;
+  color: var(--fg); text-decoration: none; }  /* same touch target as button.chip */
 
 .pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; white-space: nowrap;
   background: var(--sunk); color: var(--muted); }
@@ -205,7 +207,7 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
   .split .side h2 { margin-top: 0; }
 }
 @media (min-width: 900px) {
-  .tabs { inset: var(--top-h) auto 0 0; width: 200px; height: auto; grid-template-columns: 1fr; align-content: start; gap: 2px;
+  .tabs { inset: var(--top-h) auto 0 0; width: 200px; height: auto; grid-auto-flow: row; grid-template-columns: 1fr; align-content: start; gap: 2px;
     padding: 12px 8px; border-top: 0; border-right: 1px solid var(--line); }
   .tabs a { flex-direction: row; justify-content: flex-start; gap: 10px; font-size: 14px; padding: 0 12px; border-radius: 8px; }
   .tabs a[aria-current="page"] { background: var(--accent-soft); }

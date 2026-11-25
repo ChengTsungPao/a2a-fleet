@@ -67,7 +67,7 @@ MCP_WRITE = {
     "stop_conversation": {"conversation_id": "{conv_id}"},
 }
 MCP_READ = {"list_nodes", "get_status", "wait_task", "get_log", "list_tasks", "get_reply", "list_conversations",
-            "get_conversation"}
+            "get_conversation", "list_sessions"}
 
 
 def _routes(app):

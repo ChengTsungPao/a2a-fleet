@@ -68,6 +68,11 @@ def routes(r: APIRouter, fleet: Fleet) -> None:
         """Metering per caller and agent: task count, run time, model cost."""
         return await fleet.usage(node, caller(), min(max(days, 0.01), 365))
 
+    @r.get("/sessions")
+    async def sessions(node: str | None = None) -> list[dict[str, Any]]:
+        """The agent sessions a node's tasks used: which agent, how many turns, whether one is running."""
+        return await fleet.sessions(node, caller())
+
     @r.get("/audit")
     async def audit(node: str | None = None, limit: int = 100, before_seq: int | None = None,
                     task_id: str | None = None) -> list[AuditEvent]:

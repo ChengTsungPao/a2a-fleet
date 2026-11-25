@@ -135,3 +135,16 @@ def test_peer_problems_are_reported_as_502(tmp_path, monkeypatch):
         assert states == {"desk": True, "gone": False, "no-token": False}
     finally:
         a.stop()
+
+
+def test_sessions_of_a_paired_node_are_listed_from_this_one(two):
+    a, b = two
+    pair(a, b)
+    r = a.api("POST", "/tasks", json={"target_node": "lap", "agent": "echo", "instruction": "hi", "resume_session": "sess-1"})
+    assert r.status_code == 201, r.text
+    for _ in range(200):
+        rows = a.api("GET", "/sessions", params={"node": "lap"}).json()
+        if rows and not rows[0]["in_use"]:
+            break
+    assert [(s["session_id"], s["node"], s["tasks"]) for s in rows] == [("sess-1", "lap", 1)]
+    assert a.api("GET", "/sessions", token=VIEWER).status_code == 200  # reading is enough

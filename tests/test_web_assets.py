@@ -61,3 +61,8 @@ def test_node_serves_icons_at_the_fixed_addresses(tmp_path):
         for path in ("/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"):
             r = c.get(path)  # no token: the phone asks before anyone signs in
             assert r.status_code == 200 and r.headers["content-type"] == "image/png", path
+
+
+def test_sessions_page_has_a_tab():
+    html = (SRC / "a2a_fleet/web/index.html").read_text(encoding="utf-8")
+    assert 'href="#/sessions"' in html

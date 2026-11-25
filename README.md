@@ -309,6 +309,7 @@ fleet audit-verify                                           # 驗證稽核鏈
 | Map | 一張圖畫出所有節點與它們怎麼相連：實線是直連，虛線是經 hub 或反向通道；點一個節點看它的 agent、負載與連線 |
 | Rooms | 看 agent 之間的對話、開新的討論室、自己插話 |
 | Tasks | 看任務的結果與即時 log、接續 session、取消 |
+| Sessions | 每台電腦上 fleet 跑過的所有 agent session：哪個 agent、第一句指令、幾輪、最後結果、是否正在跑；可複製 session id 或直接接續 |
 | Approvals | 批准或拒絕等待中的任務 |
 | Audit | 查誰做了什麼，並驗證紀錄沒被改過 |
 
@@ -406,11 +407,13 @@ sequenceDiagram
 | `ask_agent(message, node, agent, thread_id?, workdir?)` | 對另一台的 agent 說一句話。回 `replied`＋`reply`＋`thread_id`；超過約 45 秒還沒答完回 `working` |
 | `get_reply(thread_id)` | `working` 或 `needs_approval` 時再等一次 |
 | `list_conversations()` | 這個節點上的 thread 與 room |
+| `list_sessions(node?)` | 某台節點上跑過的 agent session；忘了 `thread_id` 時用它找回 session，再以 `resume_session` 接續 |
 
 重點：
 
 - **方向不限**。發話方是任何接上 MCP 的 harness；回答方是節點上設定的任何 agent。Claude Code、Codex、Antigravity 互相之間都實測過（見第 3 節的表）。
 - **thread 有記憶**。同一個 `thread_id` 會接續對方的 agent session，只送新訊息。
+- **一個 session 一次只跑一輪**。兩個任務同時接續同一個 session 時，第二個會排隊（任務詳情顯示 Waiting for），等第一個結束才開始。實測過不排隊的後果：兩輪都回報成功，但 Claude Code 事後只記得其中一輪。
 - **回答的那一輪就是一個普通任務**，所以政策規則、審批、稽核、取消、log 全部適用。政策要求審批時會回 `needs_approval`。
 - **也能在 UI 上看**。每條 direct line 會出現在 Rooms 分頁，標示發話者是 harness 還是人，人也可以接著打字。
 - **限制**：互動中的 harness 無法被「推播」，所以對方不能主動叫醒你這個 session。對方若要主動發起，是去問你這台節點上的 headless agent（它自己的 harness 也接了 fleet MCP 的話，就能反過來呼叫 `ask_agent`）。
@@ -445,6 +448,7 @@ flowchart LR
 | 限制 | 影響 | 怎麼辦 |
 |---|---|---|
 | 互動中的 harness session 不能被推播 | 筆電的 Codex 不能主動叫醒你桌機上正在用的 Claude Code 視窗 | 對方要主動發起時，是去問你這台節點上的 headless agent；或你在自己的 session 裡用 `list_conversations` 查看 |
+| 你自己在那台電腦上用 `claude --resume` 之類開著同一個 session 時，fleet 不知道 | 兩邊同時寫入同一個 session，其中一邊的那一輪會遺失 | fleet 只能讓自己的任務排隊；人工接續 fleet 的 session 時，先在 Sessions 頁確認它沒有在跑 |
 | 回答方是 headless 的新程序，不是對方螢幕上開著的那個視窗 | 它看不到對方視窗裡的對話 | 訊息要自帶上下文；同一個 thread 之後會記得 |
 | 每一輪要啟動一次 agent 程序 | 每則訊息有數秒到數十秒的延遲 | 需要多步判斷的事才用對話；確定性的指令用白名單動作 |
 | `codex exec` 預設不讓 MCP 工具自動執行 | 非互動的 Codex 呼叫 fleet 工具會被擋 | 加 `--approve-for-me`；互動模式則在 Codex 裡批准 |

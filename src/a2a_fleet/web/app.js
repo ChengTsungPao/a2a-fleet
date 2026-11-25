@@ -7,11 +7,12 @@ import { view as fleet } from "./views/fleet.js";
 import { view as map } from "./views/map.js";
 import { view as rooms } from "./views/rooms.js";
 import { view as tasks } from "./views/tasks.js";
+import { view as sessions } from "./views/sessions.js";
 import { view as approvals } from "./views/approvals.js";
 import { view as audit } from "./views/audit.js";
 import { view as compose } from "./views/compose.js";
 
-const ROUTES = { fleet, map, rooms, tasks, approvals, audit, new: compose };
+const ROUTES = { fleet, map, rooms, tasks, sessions, approvals, audit, new: compose };
 
 async function refreshBadge() {
   if (!prefs.get("token")) return;
@@ -47,7 +48,7 @@ function pageTitle(name, args, signedIn) {
   if (!signedIn) return "Sign in";
   if (name === "rooms" && args.length) return args[0] === "new" ? "New conversation" : "Conversation";
   if (name === "tasks" && args.length) return "Task";
-  return { map: "Map", rooms: "Conversations", tasks: "Tasks", approvals: "Approvals", audit: "Audit log", new: "New task" }[name] || "";
+  return { map: "Map", rooms: "Conversations", tasks: "Tasks", sessions: "Sessions", approvals: "Approvals", audit: "Audit log", new: "New task" }[name] || "";
 }
 
 // After a route change, move focus to the new page's heading (or the page) so keyboard and

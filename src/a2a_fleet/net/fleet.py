@@ -181,6 +181,12 @@ class Fleet:
             return self.local.store.usage(time.time() - days * 86400)
         return await self._peer(node, caller, "GET", "/usage", params={"days": days})
 
+    async def sessions(self, node: str | None, caller: Principal) -> list[dict[str, Any]]:
+        caller.require("read")
+        if self.is_local(node):
+            return self.local.sessions()
+        return await self._peer(node, caller, "GET", "/sessions")
+
     async def audit(self, node: str | None, caller: Principal, limit: int = 100,
                     before_seq: int | None = None, task_id: str | None = None) -> list[AuditEvent]:
         caller.require("read")

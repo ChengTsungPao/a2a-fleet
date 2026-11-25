@@ -102,7 +102,7 @@ function logPane(id, node) {
 function detailsList(t, open) {
   const p = t.packet;
   const rows = [["Task", t.id], ["Workdir", t.workdir], ["Session", t.session_id], ["Exit code", t.exit_code], ["Policy rule", t.policy_rule],
-    ["Memory", p.memory_ref.join(", ")], ["Resumed from", p.resume_session], ["Conversation", p.labels?.conversation],
+    ["Memory", p.memory_ref.join(", ")], ["Resumed from", p.resume_session], ["Waiting for", t.status === "queued" ? t.meta?.waiting_for : null],["Conversation", p.labels?.conversation],
     ["Approval", t.approval && `${t.approval.decision} by ${t.approval.decided_by}${t.approval.reason ? " — " + t.approval.reason : ""}`],
     ["Cost", cost(t) != null ? "$" + cost(t).toFixed(4) : null]];
   return h("details", { open }, h("summary", {}, "Details"), h("dl", { class: "kv card", style: "margin-top:8px" },

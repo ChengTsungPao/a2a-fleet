@@ -378,7 +378,7 @@ flowchart TB
 | `instruction` | 指令。經 **stdin** 傳給 agent，中文、引號、換行都安全 |
 | `workdir` | 執行節點上的工作目錄，必須在該節點的 `allowed_workdirs` 內 |
 | `memory_ref` | 由執行節點解析後放在指令前面，不搬整串對話 |
-| `resume_session` | 接續先前任務回傳的 `session_id` |
+| `resume_session` | 接續先前任務回傳的 `session_id`。同一節點上同一個 agent 的同一個 session 一次只跑一個任務，其餘維持 queued 並在 `meta.waiting_for` 記下正在用它的任務 |
 | `callback` | 完成時要通知的 notifier 名稱 |
 | `idempotency_key` | 同一呼叫者重送相同 key 會拿到原任務 |
 | `labels` | 自由標籤；對話的回合會帶 `conversation` 與 `participant` |
@@ -447,6 +447,7 @@ stateDiagram-v2
 | `POST /conversations/{id}/messages` | run | 插話，`more_turns` 追加回合 |
 | `POST /conversations/{id}/stop` | run | 停止並取消進行中的回合 |
 | `GET /usage` | read | 每個呼叫者與 agent 的任務數、時間、花費 |
+| `GET /sessions` | read | 這個節點（或 `?node=`）最近 500 個任務用過的 agent session：agent、標題、輪數、最後結果、`in_use` |
 | `GET /pool/quota` | read | 呼叫者在目前時間窗的用量與上限（沒設定 `[pool.quotas]` 時回 `{"enabled": false}`） |
 | `GET /audit`、`/audit/verify` | read | 稽核事件、驗證雜湊鏈 |
 | `POST /pair/open`、`GET /pair/status` | admin | 顯示一次性配對碼；查詢是否已有人配對 |
@@ -487,7 +488,7 @@ stateDiagram-v2
 | 類別 | 工具 |
 |---|---|
 | 節點 | `list_nodes` |
-| 派工 | `start_task`、`wait_task`、`get_status`、`get_log`、`cancel_task`、`list_tasks` |
+| 派工 | `start_task`、`wait_task`、`get_status`、`get_log`、`cancel_task`、`list_tasks`、`list_sessions` |
 | 直接對話 | `ask_agent`、`get_reply` |
 | 多方對話 | `start_conversation`、`get_conversation`、`post_message`、`stop_conversation`、`list_conversations` |
 
@@ -779,6 +780,7 @@ flowchart LR
 | `views/map.js` | 節點地圖：把 `/nodes` 回傳的節點與 `links` 畫成 SVG；只經由 peer 得知的節點畫成虛線；連線會繞過中間的節點 |
 | `views/rooms.js` | 對話列表、建立、聊天畫面（含 direct line） |
 | `views/tasks.js` | 任務列表與詳情（含即時 log；認得 Claude、Codex、Antigravity 的事件流） |
+| `views/sessions.js` | 各節點的 agent session 列表，可複製 id 或接續 |
 | `views/approvals.js`、`audit.js`、`compose.js` | 審批、稽核、新增任務 |
 | `style.css` | 設計 token → 版面 → 元件 → 電腦版面的 media query |
 
@@ -806,6 +808,7 @@ flowchart LR
 | `#/map` | 節點地圖：所有節點與連線 |
 | `#/rooms`、`#/rooms/new`、`#/rooms/<id>` | 對話列表、建立、聊天 |
 | `#/tasks`、`#/tasks/<id>/<node>` | 任務列表、詳情 |
+| `#/sessions` | agent session 列表 |
 | `#/approvals`、`#/audit` | 審批、稽核 |
 | `#/new?node=&agent=&resume=&workdir=` | 新增任務或接續 session |
 | `/remote/#status`、`#controls`、`#clipboard`、`#files`、`#screen` | PC Remote |
@@ -830,7 +833,7 @@ flowchart LR
 
 | | 電腦（≥ 900px） | 手機 |
 |---|---|---|
-| 導覽 | 左側欄 | 底部五個分頁，拇指可及 |
+| 導覽 | 左側欄 | 底部分頁（目前七個，平均分寬），拇指可及 |
 | Fleet | 節點卡並排成多欄 | 單欄 |
 | 任務詳情 | 左邊摘要與操作、右邊 log（log 固定在視窗內，可各自捲動） | 摘要在上、log 在下 |
 | 列表（任務、對話） | 卡片多欄 | 單欄 |
@@ -845,6 +848,7 @@ Fleet ──── 節點卡（一鍵動作、Control this PC →）／雲端狀
 Rooms ──── 對話列表 ── 聊天畫面（插話、追加回合、停止）
                    └─ 建立對話（目標、參與者、回合上限）
 Tasks ──── 任務詳情 ── 接續 session／再跑一次／取消
+Sessions ── 每台的 agent session ── 接續（正在跑時會排隊）
 Approvals（分頁上有待辦數）
 Audit
 ＋ 浮動按鈕：在 Rooms 是「New conversation」，其他頁是「New task」

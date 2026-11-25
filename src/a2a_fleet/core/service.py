@@ -80,6 +80,10 @@ class FleetService:
         self._queue: queue.Queue[str | None] = queue.Queue()
         self._lock = threading.RLock()
         self._cancel: dict[str, threading.Event] = {}
+        # One task at a time per agent session: two runs resuming the same session both
+        # "succeed", but the agent keeps only one of the two turns (seen with Claude Code).
+        self._session_holder: dict[tuple[str, str], str] = {}  # (agent, session) -> running task
+        self._session_waiting: dict[tuple[str, str], list[str]] = {}
         self._threads: list[threading.Thread] = []
         self._stop = threading.Event()
 
@@ -317,6 +321,7 @@ class FleetService:
             self._cancel.pop(task_id, None)
         with self._lock:
             self._finish(task, outcome)
+            self._release_session(task)
 
     def _secret_env_names(self) -> set[str]:
         """Environment variables that hold this node's own credentials."""
@@ -351,11 +356,61 @@ class FleetService:
             task = self.store.get_task(task_id)
             if task is None or task.status is not TaskStatus.QUEUED:
                 return None
+            key = self._session_key(task)
+            if key:
+                holder = self._session_holder.get(key)
+                if holder and holder != task_id:  # stays queued; started again when the holder ends
+                    self._session_waiting.setdefault(key, []).append(task_id)
+                    if task.meta.get("waiting_for") != holder:
+                        task.meta["waiting_for"] = holder
+                        self.store.save_task(task)
+                    return None
+                self._session_holder[key] = task_id
+                task.meta.pop("waiting_for", None)
             cancel = self._cancel[task_id] = threading.Event()
             task.status, task.started_at = TaskStatus.RUNNING, time.time()
             self.store.save_task(task)
             self.store.audit("system", "task.started", task.id)
         return task, cancel
+
+    @staticmethod
+    def _session_key(task: Task) -> tuple[str, str] | None:
+        s = task.packet.resume_session
+        return (task.packet.agent, s) if s else None
+
+    def _release_session(self, task: Task) -> None:
+        """Called with the lock held when a task ends: let the tasks waiting for its session
+        try again (all of them, so one cancelled meanwhile cannot strand the rest)."""
+        key = self._session_key(task)
+        if key and self._session_holder.get(key) == task.id:
+            del self._session_holder[key]
+            for waiting in self._session_waiting.pop(key, []):
+                self._queue.put(waiting)
+
+    def sessions(self, limit: int = 500) -> list[dict[str, Any]]:
+        """The agent sessions this node's tasks used, newest first, from the last `limit` tasks.
+
+        A session is started by a task without `resume_session` (its id is only known once
+        the agent reports it) and continued by tasks that pass that id back."""
+        out: dict[tuple[str, str], dict[str, Any]] = {}
+        for t in self.store.list_tasks(None, limit):  # newest first
+            sid = t.session_id or t.packet.resume_session
+            if not sid:
+                continue
+            s = out.get((t.packet.agent, sid))
+            if s is None:
+                s = out[(t.packet.agent, sid)] = {
+                    "session_id": sid, "agent": t.packet.agent, "node": self.cfg.node_name, "workdir": t.workdir,
+                    "last_task": t.id, "last_status": t.status.value, "last_at": t.created_at,
+                    "last_summary": (t.summary or t.error or "")[:300], "tasks": 0, "requesters": [],
+                    "conversation": None, "in_use": False}
+            s["tasks"] += 1
+            s["first_at"], s["title"] = t.created_at, t.packet.instruction[:200]  # overwritten until the oldest
+            s["conversation"] = s["conversation"] or t.packet.labels.get("conversation")
+            s["in_use"] = s["in_use"] or t.status in (TaskStatus.RUNNING, TaskStatus.QUEUED)
+            if t.requester not in s["requesters"]:
+                s["requesters"].append(t.requester)
+        return list(out.values())
 
     # ---- housekeeping ----
     def sweep(self, now: float | None = None) -> None:
