@@ -78,12 +78,8 @@ async function route() {
   document.title = title ? `${title} · Fleet` : "Fleet";
   if (!signedIn) { fill(view, loginView()); return focusPage(view); }
 
-  // The floating button starts whatever the current section is about.
-  const inRooms = name === "rooms";
-  // hidden where the page has its own box at the bottom (a chat, a thread) or is the form itself
-  $(".fab").hidden = name === "new" || ((inRooms || name === "work") && args.length > 0);
-  $(".fab").href = inRooms ? "#/rooms/new" : "#/new";
-  $(".fab .fab-label").textContent = inRooms ? "New conversation" : "New task";
+  // "New task", except where the page has its own box at the bottom (a chat, a thread) or is a form
+  $(".fab").hidden = name === "new" || ((name === "rooms" || name === "work") && args.length > 0);
 
   try {
     if (!session.me) session.me = await api("/me");

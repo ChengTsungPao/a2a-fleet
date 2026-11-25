@@ -43,6 +43,16 @@ class Host:
 WEB_DIR = Path(__file__).parent / "web"
 
 
+class _RevalidatedStatic(StaticFiles):
+    """Asked for again on every load (an unchanged file is a 304), so an upgrade reaches a
+    phone that would otherwise keep running the old script."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 def mount_page(app: FastAPI, host: Host, path: str = "/remote") -> None:
     """Serve the web page, and `host.json` beside it.
 
@@ -54,7 +64,7 @@ def mount_page(app: FastAPI, host: Host, path: str = "/remote") -> None:
     async def page_host() -> dict[str, Any]:
         return {"token_key": host.token_key, "home": host.home}
 
-    app.mount(path, StaticFiles(directory=WEB_DIR, html=True), name="remote")
+    app.mount(path, _RevalidatedStatic(directory=WEB_DIR, html=True), name="remote")
 
 
 class ClipboardBody(BaseModel):
