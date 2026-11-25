@@ -208,7 +208,7 @@ def config_path(explicit: str | os.PathLike[str] | None = None) -> Path:
 
 
 def load_config(path: str | os.PathLike[str] | None = None) -> Config:
-    """Read fleet.toml and merge in what pairing has learned (managed.toml)."""
+    """Read fleet.toml and merge in what pairing and Settings added (managed.toml)."""
     from . import state  # late import: state builds on the models above
 
     p = config_path(path)
@@ -219,6 +219,8 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     # fleet.toml wins when both define the same name.
     cfg.auth.tokens += [t for t in managed.tokens if all(t.name != x.name for x in cfg.auth.tokens)]
     cfg.peers += [m for m in managed.peers if cfg.peer(m.name) is None and m.name != cfg.node_name]
+    kinds = {ac.kind for ac in cfg.agents.values()}  # an agent of that kind in fleet.toml already offers it
+    cfg.agents.update({n: ac for n, ac in state.managed_agents(managed).items() if n not in cfg.agents and ac.kind not in kinds})
     return cfg
 
 

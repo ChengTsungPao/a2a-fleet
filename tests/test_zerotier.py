@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from a2a_fleet.cli import zerotier
 from a2a_fleet.cli.main import main
 from a2a_fleet.config import load_config
+from a2a_fleet.host import zerotier
 from a2a_fleet.net import discovery
 
 NET = "8056c2e21c000001"

@@ -17,7 +17,7 @@ from typing import Any, Callable
 from .. import __version__
 from ..agents import load_adapters
 from ..auth import Principal, originator
-from ..config import Config
+from ..config import AgentConfig, Config
 from ..models import TERMINAL, Approval, ApprovalDecision, DelegationPacket, LogChunk, Task, TaskStatus
 from .errors import Conflict, NotFound, Refused
 from .memory import MemoryResolver
@@ -238,6 +238,17 @@ class FleetService:
     # The pc_remote features this node serves. Set by whoever mounts pc_remote
     # (app.py); core itself knows nothing about that package.
     remote_features: list[str] = []
+
+    def add_agent(self, kind: str) -> None:
+        """Offer an agent kind from now on, with its defaults (Settings, after installing its CLI).
+        An agent of that kind configured already is left as it is."""
+        with self._lock:
+            if any(ac.kind == kind for ac in self.cfg.agents.values()):
+                return
+            agents = {**self.cfg.agents, kind: AgentConfig(kind=kind)}
+            self.adapters = load_adapters(agents)  # replaced whole: a running task keeps the adapter it has
+            self.cfg.agents = agents
+        self.store.audit("system", "agent.added", agent=kind)
 
     def node_info(self) -> dict[str, Any]:
         counts = self.store.count_by_status()

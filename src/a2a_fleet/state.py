@@ -1,4 +1,4 @@
-"""Machine-managed state: what pairing and `fleet connect` create.
+"""Machine-managed state: what pairing, `fleet connect` and the Settings page create.
 
 `fleet.toml` is yours to edit; this module never rewrites it. Tokens issued to
 other machines and the peers learned through pairing live in `managed.toml`
@@ -15,7 +15,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from .config import PeerConfig, TokenConfig, toml_str
+from .config import AgentConfig, PeerConfig, TokenConfig, toml_str
 
 MANAGED_FILE = "managed.toml"
 ADMIN_TOKEN_FILE = "admin.token"
@@ -24,6 +24,7 @@ ADMIN_TOKEN_FILE = "admin.token"
 class ManagedState(BaseModel):
     tokens: list[TokenConfig] = []
     peers: list[PeerConfig] = []
+    agents: list[str] = []  # agent kinds switched on from Settings (after installing their CLI)
 
 
 def load(path: Path) -> ManagedState:
@@ -48,7 +49,8 @@ def _write_private(path: Path, text: str) -> None:
 
 
 def save(path: Path, state: ManagedState) -> None:
-    lines = ["# Written by a2a-fleet (pairing, `fleet connect`). Edit fleet.toml instead of this file.\n"]
+    lines = ["# Written by a2a-fleet (pairing, `fleet connect`, Settings). Edit fleet.toml instead of this file.\n"
+             + (f"agents = [{', '.join(map(toml_str, state.agents))}]\n" if state.agents else "")]
     for t in state.tokens:
         lines.append(f"[[tokens]]\nname = {toml_str(t.name)}\nrole = {toml_str(t.role)}\n"
                      f"token_sha256 = {toml_str(t.token_sha256)}\n" + ("forwarder = true\n" if t.forwarder else ""))
@@ -69,3 +71,16 @@ def save_admin_token(config_file: Path, token: str) -> Path:
 def read_admin_token(config_file: Path) -> str | None:
     path = config_file.parent / ADMIN_TOKEN_FILE
     return path.read_text(encoding="utf-8").strip() if path.is_file() else None
+
+
+def enable_agent(path: Path, kind: str) -> None:
+    """Offer an agent kind on this node from now on (its CLI was just installed)."""
+    managed = load(path)
+    if kind not in managed.agents:
+        managed.agents.append(kind)
+        save(path, managed)
+
+
+def managed_agents(state: ManagedState) -> dict[str, AgentConfig]:
+    """The agents managed.toml switches on, each with the defaults for its kind."""
+    return {kind: AgentConfig(kind=kind) for kind in state.agents}
