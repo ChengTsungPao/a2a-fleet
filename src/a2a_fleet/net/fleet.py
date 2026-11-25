@@ -61,6 +61,11 @@ class Fleet:
     def is_local(self, node: str | None) -> bool:
         return node in (None, "", self.cfg.node_name)
 
+    async def forward(self, node: str, caller: Principal, method: str, path: str,
+                      params: dict[str, Any] | None = None, json: Any = None) -> Any:
+        """Ask a peer the same question, as this node (the peer applies its own token's role)."""
+        return await self._peer(node, caller, method, path, params, json)
+
     def transport(self, node: str) -> PeerTransport | None:
         return self._transports.get(node)
 

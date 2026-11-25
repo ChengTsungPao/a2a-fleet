@@ -66,7 +66,8 @@ def test_node_serves_icons_at_the_fixed_addresses(tmp_path):
 def test_work_is_the_one_place_for_tasks_sessions_rooms_and_approvals():
     html = (SRC / "a2a_fleet/web/index.html").read_text(encoding="utf-8")
     tabs = html[html.index('<nav class="tabs"'):html.index("</nav>")]
-    assert [t.split('"')[0] for t in tabs.split('href="#/')[1:]] == ["work", "fleet", "map"]
+    assert [t.split('"')[0] for t in tabs.split('href="#/')[1:]] == ["work", "fleet", "map", "settings"]
+    assert 'data-tab="settings" class="end"' in tabs  # at the bottom of the sidebar on a computer
     app = (SRC / "a2a_fleet/web/app.js").read_text(encoding="utf-8")
     rule = app.split("const movedToWork")[1].split(";")[0]
     for old in ("approvals", "sessions", "tasks", "rooms"):  # old links still land somewhere

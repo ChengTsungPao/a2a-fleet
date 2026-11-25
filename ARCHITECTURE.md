@@ -298,6 +298,7 @@ src/a2a_fleet/
   cli/              程式的進入點（fleet 指令）；唯一可以組裝全部的地方
     main.py           日常指令：serve、run、ask、ls、log、approve…
     setup.py          加入 fleet：setup、discover、pair、connect、autostart
+    zerotier.py       fleet zerotier 指令（實作在 host/zerotier.py）
   app.py            組裝 ASGI app
   entry/            ① 入口：不含業務邏輯
     api/              REST，依領域分檔：tasks、conversations、pairing、link、public
@@ -326,6 +327,7 @@ src/a2a_fleet/
   pool/             選用：每人用量配額（只有設定了才會掛上去）
   plugins.py        外掛的約定：setup(ctx)、PluginContext、匯入 plugins 列的模組
   agents/           agent adapter：claude、codex、antigravity、command、action
+  host/             這台電腦：ZeroTier 與 agent CLI 的狀態與安裝（只跑固定的官方安裝程式）；fleet setup 與 Settings 頁共用
   auth.py           token → Principal（角色、scope）
   config.py         fleet.toml 的 schema 與範本；載入時合併 managed.toml（`[remote]` 只當成一般資料，不匯入 pc_remote）
   state.py          程式管理的狀態檔：managed.toml、admin.token
@@ -447,6 +449,10 @@ stateDiagram-v2
 | `POST /conversations/{id}/messages` | run | 插話，`more_turns` 追加回合 |
 | `POST /conversations/{id}/stop` | run | 停止並取消進行中的回合 |
 | `GET /usage` | read | 每個呼叫者與 agent 的任務數、時間、花費 |
+| `GET /settings` | read | 這台（或 `?node=`）的 ZeroTier（是否安裝、service、加入的網路與核准狀態、overlay 位址）、三種 agent CLI（是否安裝、路徑、這台是否提供）、進行中的安裝與輸出 |
+| `POST /settings/install` | admin | `{"what": "zerotier"|"claude"|"codex"|"antigravity"}`：在**這台**背景執行官方安裝程式（固定指令，不接受呼叫者給的指令）；agent 裝好後寫進 managed.toml 並立刻提供，不用重啟。帶別台的 `?node=` 會被拒絕 |
+| `POST /settings/agents/{kind}/enable` | admin | CLI 已安裝但這台沒提供時，開始提供 |
+| `POST /settings/zerotier/join` | admin | 透過 ZeroTier 本機 API 加入網路（不需系統管理員權限，和 ZeroTier 自己的 App 一樣） |
 | `GET /threads` | read | 這個節點（或 `?node=`）最近 500 個任務依「串」分組：同一個 agent session 的任務一串，沒有 session 的任務自成一串，屬於對話的任務不列（對話本身就是它們的串）。每串有 `key`、agent、標題、輪數、最後結果、`in_use`、`pending_approval` |
 | `GET /thread?key=` | read | 一條串的每一輪（由舊到新）。`task:<id>` 在 agent 回報 session 後會改成 `<agent>:<session>`，回應裡的 `key` 是目前的值 |
 | `GET /pool/quota` | read | 呼叫者在目前時間窗的用量與上限（沒設定 `[pool.quotas]` 時回 `{"enabled": false}`） |
@@ -782,6 +788,7 @@ flowchart LR
 | `views/work.js` | Work 頁：待批准的輪次、所有串（任務串＋對話）、一條任務串的聊天畫面與接續輸入框 |
 | `views/rooms.js` | 建立對話、聊天畫面（含 direct line）；列表在 Work |
 | `views/tasks.js` | 單一任務的詳情（含即時 log；認得 Claude、Codex、Antigravity 的事件流） |
+| `views/settings.js` | 各台的 ZeroTier（安裝、加入、核准、對外位址三個步驟）與 agent CLI 狀態；在登入的這台安裝或啟用 |
 | `views/audit.js`、`compose.js` | 稽核、新增任務 |
 | `style.css` | 設計 token → 版面 → 元件 → 電腦版面的 media query |
 
@@ -809,6 +816,7 @@ flowchart LR
 | `#/work/<node>/<key>` | 一條任務串 |
 | `#/fleet` | 節點、雲端狀態、配對、用量 |
 | `#/map` | 節點地圖：所有節點與連線 |
+| `#/settings` | 各台的 ZeroTier 與 agent CLI；安裝 |
 | `#/rooms/new`、`#/rooms/<id>` | 建立對話、聊天 |
 | `#/tasks/<id>/<node>` | 單一任務詳情與 log（通知裡的連結指向這裡） |
 | `#/audit` | 稽核（右上角連結） |
@@ -838,7 +846,7 @@ flowchart LR
 
 | | 電腦（≥ 900px） | 手機 |
 |---|---|---|
-| 導覽 | 左側欄 | 底部三個分頁（Work、Fleet、Map），拇指可及；Audit 在右上角 |
+| 導覽 | 左側欄，Settings 在最下面 | 底部四個分頁（Work、Fleet、Map、Settings），拇指可及；Audit 在右上角 |
 | Fleet | 節點卡並排成多欄 | 單欄 |
 | 任務詳情 | 左邊摘要與操作、右邊 log（log 固定在視窗內，可各自捲動） | 摘要在上、log 在下 |
 | 列表（任務、對話） | 卡片多欄 | 單欄 |
@@ -856,6 +864,7 @@ Work（首頁，分頁上有待批准數）
        └─ 對話（room、direct line）── 聊天畫面（插話、追加回合、停止）
 Fleet ──── 節點卡（一鍵動作、Control this PC →）／雲端狀態／配對／用量
 Map ────── 節點與連線
+Settings ── ZeroTier（安裝 → 加入 → 核准 → 對外位址）／agent CLI（安裝、啟用）／這個節點
 Audit（右上角）
 ＋ 浮動按鈕「New task」；New task 頁可改成「start a discussion」建立對話
 
@@ -868,6 +877,7 @@ PC Remote（/remote/）：Status／Controls／Clipboard／Files／Screen
 |---|---|---|
 | Fleet | 哪些機器活著、在忙嗎、花了多少？ | 節點卡：種類、在線、佇列、agent、標籤；雲端佔位；用量表 |
 | 配對 | 怎麼把另一台電腦加進來？ | 兩個選擇：「Show a code here」顯示大字配對碼並等待；「Enter a code」輸入配對碼後按「Find computers」，從清單選對方 |
+| Settings | 這台電腦準備好了嗎？缺什麼？ | ZeroTier 放最前面，用編號步驟呈現，完成的打勾；還沒核准時直接給 Central 的連結；還沒連上時說明只有這台能開這頁。agent 一列一個：狀態、路徑、Install／Use on this node；安裝時顯示輸出。別台只顯示狀態，附上開它自己頁面的連結 |
 | Work | 有什麼要我處理？agent 們在做什麼、做完沒？ | 最上面是待批准的輪次（指令、提交者、規則、Approve／Reject）；下面每條串一張卡：標題、狀態、agent 與機器、輪數、最後結果 |
 | 串 | 這個 agent 做過哪幾輪、要不要接著做？ | 聊天式：你的指令靠右、agent 的結果靠左（狀態、時間、花費、log）；底下輸入框接續同一個 session |
 | 聊天 | 現在誰在講、我要不要介入？ | 每個參與者一個顏色；外部發話者靠右並標示 harness 或 person；「某某 is working… watch」連到該回合的任務 |

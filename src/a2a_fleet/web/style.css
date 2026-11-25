@@ -114,6 +114,20 @@ pre.log .tool { color: var(--info); } pre.log .sys { color: var(--muted); }
 .seg button + button { border-left: 1px solid var(--line); }
 .seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .card.attention { border-left: 3px solid var(--warn); }
+/* Settings: numbered steps (ZeroTier), one row per agent CLI, an install's output */
+h3 { font-size: 15px; margin: 14px 0 6px; }
+.steps { display: flex; flex-direction: column; gap: 14px; }
+.step { display: flex; gap: 12px; align-items: flex-start; }
+.step .num { flex: 0 0 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 700;
+  background: var(--sunk); color: var(--muted); }
+.step.done .num { background: var(--go-bg); color: var(--go); }
+.step .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.line { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }  /* left-aligned, wraps on a phone */
+.steps .mono, .agent .mono { overflow-wrap: anywhere; }  /* long install paths wrap instead of widening the page */
+form.inline { display: flex; gap: 8px; flex-wrap: wrap; } form.inline input { flex: 1 1 200px; max-width: 320px; }
+.agent + .agent { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+.agent .line .chip { margin-left: auto; }
+.job pre.log { max-height: 180px; overflow: auto; margin-top: 6px; white-space: pre-wrap; }
 .banner { border-radius: var(--radius); padding: 10px 14px; margin-bottom: 12px; font-size: 14px; }
 .banner.ok { background: var(--go-bg); color: var(--go); } .banner.bad { background: var(--no-bg); color: var(--no); }
 .banner.warn { background: var(--warn-bg); color: var(--warn); }
@@ -216,8 +230,9 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
   .split .side h2 { margin-top: 0; }
 }
 @media (min-width: 900px) {
-  .tabs { inset: var(--top-h) auto 0 0; width: 200px; height: auto; grid-auto-flow: row; grid-template-columns: 1fr; align-content: start; gap: 2px;
+  .tabs { inset: var(--top-h) auto 0 0; width: 200px; height: auto; display: flex; flex-direction: column; gap: 2px;
     padding: 12px 8px; border-top: 0; border-right: 1px solid var(--line); }
+  .tabs a.end { margin-top: auto; }  /* Settings sits at the bottom of the sidebar */
   .tabs a { flex-direction: row; justify-content: flex-start; gap: 10px; font-size: 14px; padding: 0 12px; border-radius: 8px; }
   .tabs a[aria-current="page"] { background: var(--accent-soft); }
   .tabs b { position: static; margin-left: auto; }
