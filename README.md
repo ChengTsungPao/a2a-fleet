@@ -312,7 +312,7 @@ fleet audit-verify                                           # 驗證稽核鏈
 | Approvals | 批准或拒絕等待中的任務 |
 | Audit | 查誰做了什麼，並驗證紀錄沒被改過 |
 
-電腦上是左側欄加寬版面（任務的 log 在結果旁邊，Ctrl+Enter 送出）；手機上是底部分頁，可「加到主畫面」當成 App。
+電腦上是左側欄加寬版面（任務的 log 在結果旁邊，Ctrl+Enter 送出）；手機上是底部分頁，可「加到主畫面」當成 App（Hermit 這類把網頁包成 App 的工具也會抓到圖示：節點提供 PNG 圖示，`/favicon.ico`、`/apple-touch-icon.png` 也有）。
 
 ### 4.4 控制電腦（PC Remote）
 

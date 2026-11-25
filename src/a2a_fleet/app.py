@@ -152,6 +152,17 @@ def create_app(cfg: Config, link_http: httpx.AsyncClient | None = None) -> Fleet
     async def index() -> FileResponse:
         return FileResponse(WEB_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
+    # Home-screen and web-app wrappers (e.g. Hermit, iOS) look for a PNG at these fixed
+    # addresses rather than reading the page; they cannot use the SVG icon.
+    @app.get("/favicon.ico", include_in_schema=False)
+    async def favicon() -> FileResponse:
+        return FileResponse(WEB_DIR / "icon-192.png", media_type="image/png")
+
+    @app.get("/apple-touch-icon.png", include_in_schema=False)
+    @app.get("/apple-touch-icon-precomposed.png", include_in_schema=False)
+    async def touch_icon() -> FileResponse:
+        return FileResponse(WEB_DIR / "apple-touch-icon.png", media_type="image/png")
+
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
     app.mount("/", mcp_app)  # serves /mcp
 
