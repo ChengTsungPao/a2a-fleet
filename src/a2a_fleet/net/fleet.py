@@ -181,11 +181,18 @@ class Fleet:
             return self.local.store.usage(time.time() - days * 86400)
         return await self._peer(node, caller, "GET", "/usage", params={"days": days})
 
-    async def sessions(self, node: str | None, caller: Principal) -> list[dict[str, Any]]:
+    async def threads(self, node: str | None, caller: Principal) -> list[dict[str, Any]]:
         caller.require("read")
         if self.is_local(node):
-            return self.local.sessions()
-        return await self._peer(node, caller, "GET", "/sessions")
+            return self.local.threads()
+        return await self._peer(node, caller, "GET", "/threads")
+
+    async def thread(self, key: str, node: str | None, caller: Principal) -> dict[str, Any]:
+        caller.require("read")
+        if self.is_local(node):
+            key, tasks = self.local.thread(key)
+            return {"key": key, "node": self.cfg.node_name, "tasks": [t.model_dump(mode="json") for t in tasks]}
+        return await self._peer(node, caller, "GET", "/thread", params={"key": key})
 
     async def audit(self, node: str | None, caller: Principal, limit: int = 100,
                     before_seq: int | None = None, task_id: str | None = None) -> list[AuditEvent]:

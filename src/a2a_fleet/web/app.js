@@ -7,12 +7,15 @@ import { view as fleet } from "./views/fleet.js";
 import { view as map } from "./views/map.js";
 import { view as rooms } from "./views/rooms.js";
 import { view as tasks } from "./views/tasks.js";
-import { view as sessions } from "./views/sessions.js";
-import { view as approvals } from "./views/approvals.js";
+import { view as work } from "./views/work.js";
 import { view as audit } from "./views/audit.js";
 import { view as compose } from "./views/compose.js";
 
-const ROUTES = { fleet, map, rooms, tasks, sessions, approvals, audit, new: compose };
+const ROUTES = { work, fleet, map, rooms, tasks, audit, new: compose };
+// Pages folded into Work: old links (bookmarks, notifications, home-screen tiles) still land somewhere useful.
+const FOLDED = { approvals: true, sessions: true, tasks: false, rooms: false };  // false: only the bare list moved
+// The tab a page belongs to: everything about tasks, sessions and conversations is Work.
+const tabOf = (name) => (name === "fleet" || name === "map" || name === "audit" ? name : "work");
 
 async function refreshBadge() {
   if (!prefs.get("token")) return;
@@ -48,7 +51,8 @@ function pageTitle(name, args, signedIn) {
   if (!signedIn) return "Sign in";
   if (name === "rooms" && args.length) return args[0] === "new" ? "New conversation" : "Conversation";
   if (name === "tasks" && args.length) return "Task";
-  return { map: "Map", rooms: "Conversations", tasks: "Tasks", sessions: "Sessions", approvals: "Approvals", audit: "Audit log", new: "New task" }[name] || "";
+  if (name === "work" && args.length) return "Thread";
+  return { work: "Work", map: "Map", audit: "Audit log", new: "New task" }[name] || "";
 }
 
 // After a route change, move focus to the new page's heading (or the page) so keyboard and
@@ -63,11 +67,12 @@ function focusPage(view) {
 async function route() {
   const gen = newPage();
   const view = $("#view");
-  const [path, query] = (location.hash.slice(2) || "fleet").split("?");
+  const [path, query] = (location.hash.slice(2) || "work").split("?");
   const [name, ...args] = path.split("/").map(decodeURIComponent);
+  if (name in FOLDED && (FOLDED[name] || !args.length)) { location.replace("#/work"); return; }
   const signedIn = !!prefs.get("token");
   document.querySelectorAll(".tabs a").forEach((a) =>
-    a.dataset.tab === name ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+    a.dataset.tab === tabOf(name) ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   $(".tabs").hidden = $(".fab").hidden = !signedIn;
   const title = pageTitle(name, args, signedIn);
   document.title = title ? `${title} · Fleet` : "Fleet";
@@ -75,15 +80,17 @@ async function route() {
 
   // The floating button starts whatever the current section is about.
   const inRooms = name === "rooms";
-  $(".fab").hidden = name === "new" || (inRooms && args.length > 0);
+  // hidden where the page has its own box at the bottom (a chat, a thread) or is the form itself
+  $(".fab").hidden = name === "new" || ((inRooms || name === "work") && args.length > 0);
   $(".fab").href = inRooms ? "#/rooms/new" : "#/new";
   $(".fab .fab-label").textContent = inRooms ? "New conversation" : "New task";
 
   try {
     if (!session.me) session.me = await api("/me");
-    fill($("#whoami"), `${session.me.name} · ${session.me.role}`, h("button", { class: "link", onclick: signOut }, "Sign out"));
+    fill($("#whoami"), `${session.me.name} · ${session.me.role}`, h("a", { href: "#/audit", class: "small" }, "Audit"),
+      h("button", { class: "link", onclick: signOut }, "Sign out"));
     const render = (...kids) => { if (isCurrent(gen)) fill(view, kids); };
-    await (ROUTES[name] || fleet)(render, args, new URLSearchParams(query || ""));
+    await (ROUTES[name] || work)(render, args, new URLSearchParams(query || ""));
   } catch (e) {
     if (isCurrent(gen) && e.status !== 401) fill(view, h("div", { class: "banner bad" }, e.message));
   }

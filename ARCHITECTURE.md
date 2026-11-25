@@ -447,7 +447,8 @@ stateDiagram-v2
 | `POST /conversations/{id}/messages` | run | 插話，`more_turns` 追加回合 |
 | `POST /conversations/{id}/stop` | run | 停止並取消進行中的回合 |
 | `GET /usage` | read | 每個呼叫者與 agent 的任務數、時間、花費 |
-| `GET /sessions` | read | 這個節點（或 `?node=`）最近 500 個任務用過的 agent session：agent、標題、輪數、最後結果、`in_use` |
+| `GET /threads` | read | 這個節點（或 `?node=`）最近 500 個任務依「串」分組：同一個 agent session 的任務一串，沒有 session 的任務自成一串，屬於對話的任務不列（對話本身就是它們的串）。每串有 `key`、agent、標題、輪數、最後結果、`in_use`、`pending_approval` |
+| `GET /thread?key=` | read | 一條串的每一輪（由舊到新）。`task:<id>` 在 agent 回報 session 後會改成 `<agent>:<session>`，回應裡的 `key` 是目前的值 |
 | `GET /pool/quota` | read | 呼叫者在目前時間窗的用量與上限（沒設定 `[pool.quotas]` 時回 `{"enabled": false}`） |
 | `GET /audit`、`/audit/verify` | read | 稽核事件、驗證雜湊鏈 |
 | `POST /pair/open`、`GET /pair/status` | admin | 顯示一次性配對碼；查詢是否已有人配對 |
@@ -778,10 +779,10 @@ flowchart LR
 | `lib.js` | 共用：DOM 建構（`h`、`fill`）、API client、格式化、輪詢計時器、二次點擊確認按鈕、Ctrl+Enter 送出 |
 | `views/fleet.js` | 節點卡、雲端佔位卡、配對卡、用量表 |
 | `views/map.js` | 節點地圖：把 `/nodes` 回傳的節點與 `links` 畫成 SVG；只經由 peer 得知的節點畫成虛線；連線會繞過中間的節點 |
-| `views/rooms.js` | 對話列表、建立、聊天畫面（含 direct line） |
-| `views/tasks.js` | 任務列表與詳情（含即時 log；認得 Claude、Codex、Antigravity 的事件流） |
-| `views/sessions.js` | 各節點的 agent session 列表，可複製 id 或接續 |
-| `views/approvals.js`、`audit.js`、`compose.js` | 審批、稽核、新增任務 |
+| `views/work.js` | Work 頁：待批准的輪次、所有串（任務串＋對話）、一條任務串的聊天畫面與接續輸入框 |
+| `views/rooms.js` | 建立對話、聊天畫面（含 direct line）；列表在 Work |
+| `views/tasks.js` | 單一任務的詳情（含即時 log；認得 Claude、Codex、Antigravity 的事件流） |
+| `views/audit.js`、`compose.js` | 稽核、新增任務 |
 | `style.css` | 設計 token → 版面 → 元件 → 電腦版面的 media query |
 
 **PC Remote UI**（`src/pc_remote/web/`）：`index.html`、`app.js`、`style.css`，只呼叫 `/api/v1/remote`。
@@ -804,12 +805,14 @@ flowchart LR
 
 | 路由 | 畫面 |
 |---|---|
+| `#/work`（首頁） | 待批准的輪次與所有串 |
+| `#/work/<node>/<key>` | 一條任務串 |
 | `#/fleet` | 節點、雲端狀態、配對、用量 |
 | `#/map` | 節點地圖：所有節點與連線 |
-| `#/rooms`、`#/rooms/new`、`#/rooms/<id>` | 對話列表、建立、聊天 |
-| `#/tasks`、`#/tasks/<id>/<node>` | 任務列表、詳情 |
-| `#/sessions` | agent session 列表 |
-| `#/approvals`、`#/audit` | 審批、稽核 |
+| `#/rooms/new`、`#/rooms/<id>` | 建立對話、聊天 |
+| `#/tasks/<id>/<node>` | 單一任務詳情與 log（通知裡的連結指向這裡） |
+| `#/audit` | 稽核（右上角連結） |
+| `#/tasks`、`#/rooms`、`#/approvals`、`#/sessions` | 舊的列表頁，轉到 `#/work` |
 | `#/new?node=&agent=&resume=&workdir=` | 新增任務或接續 session |
 | `/remote/#status`、`#controls`、`#clipboard`、`#files`、`#screen` | PC Remote |
 
@@ -833,7 +836,7 @@ flowchart LR
 
 | | 電腦（≥ 900px） | 手機 |
 |---|---|---|
-| 導覽 | 左側欄 | 底部分頁（目前七個，平均分寬），拇指可及 |
+| 導覽 | 左側欄 | 底部三個分頁（Work、Fleet、Map），拇指可及；Audit 在右上角 |
 | Fleet | 節點卡並排成多欄 | 單欄 |
 | 任務詳情 | 左邊摘要與操作、右邊 log（log 固定在視窗內，可各自捲動） | 摘要在上、log 在下 |
 | 列表（任務、對話） | 卡片多欄 | 單欄 |
@@ -844,14 +847,15 @@ flowchart LR
 ### 11.3 資訊架構
 
 ```
+Work（首頁，分頁上有待批准數）
+  ├─ Needs you：待批准的輪次 ── Approve／Reject
+  └─ 串（All／Running／Finished，依機器篩選）
+       ├─ 任務串 ── 每一輪的聊天畫面 ── 接續同一個 session（正在跑時排隊）／Details & log ── 任務詳情
+       └─ 對話（room、direct line）── 聊天畫面（插話、追加回合、停止）
 Fleet ──── 節點卡（一鍵動作、Control this PC →）／雲端狀態／配對／用量
-Rooms ──── 對話列表 ── 聊天畫面（插話、追加回合、停止）
-                   └─ 建立對話（目標、參與者、回合上限）
-Tasks ──── 任務詳情 ── 接續 session／再跑一次／取消
-Sessions ── 每台的 agent session ── 接續（正在跑時會排隊）
-Approvals（分頁上有待辦數）
-Audit
-＋ 浮動按鈕：在 Rooms 是「New conversation」，其他頁是「New task」
+Map ────── 節點與連線
+Audit（右上角）
+＋ 浮動按鈕「New task」；New task 頁可改成「start a discussion」建立對話
 
 PC Remote（/remote/）：Status／Controls／Clipboard／Files／Screen
 ```
@@ -862,11 +866,11 @@ PC Remote（/remote/）：Status／Controls／Clipboard／Files／Screen
 |---|---|---|
 | Fleet | 哪些機器活著、在忙嗎、花了多少？ | 節點卡：種類、在線、佇列、agent、標籤；雲端佔位；用量表 |
 | 配對 | 怎麼把另一台電腦加進來？ | 兩個選擇：「Show a code here」顯示大字配對碼並等待；「Enter a code」輸入配對碼後按「Find computers」，從清單選對方 |
-| Rooms | agent 們談了什麼、談完沒？ | 卡片：目標、參與者、回合進度、最後一則訊息 |
+| Work | 有什麼要我處理？agent 們在做什麼、做完沒？ | 最上面是待批准的輪次（指令、提交者、規則、Approve／Reject）；下面每條串一張卡：標題、狀態、agent 與機器、輪數、最後結果 |
+| 串 | 這個 agent 做過哪幾輪、要不要接著做？ | 聊天式：你的指令靠右、agent 的結果靠左（狀態、時間、花費、log）；底下輸入框接續同一個 session |
 | 聊天 | 現在誰在講、我要不要介入？ | 每個參與者一個顏色；外部發話者靠右並標示 harness 或 person；「某某 is working… watch」連到該回合的任務 |
 | 建立對話 | 讓誰跟誰談什麼？ | 預設帶入兩個不同 harness、盡量在不同機器；可增減參與者 |
-| Tasks / Task | 做了什麼、結果是什麼？ | 狀態 → 指令 → 結果 → 操作 → 細節（收合）→ log；來自對話的任務可返回該對話 |
-| Approvals | 該不該放行？ | 完整指令、提交者、節點、目錄、規則；Approve / Reject |
+| Task | 這一輪細節是什麼？ | 狀態 → 指令 → 結果 → 操作 → 細節（收合）→ log；返回它所在的串或對話 |
 | Audit | 紀錄可信嗎？ | 頂端顯示鏈是否完整；事件倒序 |
 | New task | 派什麼給誰？ | 節點（含 Auto）、agent、指令；Auto 時出現「Required labels」 |
 | Remote · Status | 電腦現在怎樣？ | 大數字加進度條，超過 90% 變色 |

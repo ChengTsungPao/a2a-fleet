@@ -1,0 +1,153 @@
+// Work: everything the agents do, in one place. A thread is one agent session (its turns are
+// tasks that resume it), a task on its own, or a conversation between agents (a room or a
+// direct line). Turns that wait for an approval are listed first, decidable in one tap.
+
+import { ACTIVE, ago, api, can, confirmButton, dur, every, fill, forgetNodes, guard, h, hasArmed, meta, nodes,
+         onlineNodes, option, pill, prefs, submitOnCtrlEnter, taskHref, tasksAcross, toast } from "../lib.js";
+
+const FILTERS = [["all", "All"], ["running", "Running"], ["done", "Finished"]];
+const cost = (t) => t.cost_usd ?? t.meta?.total_cost_usd ?? null;
+export const threadHref = (node, key) => `#/work/${encodeURIComponent(node)}/${encodeURIComponent(key)}`;
+// The thread a task belongs to, as the node computes it (see FleetService.thread_key).
+export function threadOf(t) {
+  const room = t.packet.labels?.conversation;
+  if (room) return `#/rooms/${room}`;
+  const sid = t.session_id || t.packet.resume_session;
+  return threadHref(t.node, sid ? `${t.packet.agent}:${sid}` : `task:${t.id}`);
+}
+
+const decide = (t, decision, after) => guard(async () => {
+  await api(`/tasks/${t.id}/approval`, { method: "POST", params: { node: t.node }, body: { decision } });
+  toast(decision === "approve" ? "Approved" : "Rejected");
+  forgetNodes();
+  await after();
+});
+
+function approvalCard(t, after) {
+  return h("div", { class: "card attention" },
+    h("div", { class: "row" }, h("a", { href: threadOf(t), class: "title plain clamp", style: "flex:1 1 200px" }, t.packet.instruction),
+      pill("pending_approval")),
+    meta(`${t.packet.agent} on ${t.node}`, `by ${t.requester}`, `rule: ${t.policy_rule}`, ago(t.created_at)),
+    h("div", { class: "meta mono" }, t.workdir),
+    can("approve") ? h("div", { class: "actions" },
+      h("button", { class: "primary", onclick: decide(t, "approve", after) }, "Approve"),
+      confirmButton("Reject", "danger", decide(t, "reject", after))) : h("div", { class: "small muted" }, "Ask an admin to approve it."));
+}
+
+// Task threads (from every node) and conversations (hosted here) as one list of rows.
+async function rows(node) {
+  const targets = node ? [node] : (await onlineNodes()).map((n) => n.name);
+  const [threads, convs] = await Promise.all([
+    Promise.all(targets.map((n) => api("/threads", { params: { node: n } }).catch(() => []))).then((x) => x.flat()),
+    api("/conversations").catch(() => [])]);
+  const fromThreads = threads.map((t) => ({
+    href: threadHref(t.node, t.key), title: t.title, at: t.last_at, preview: t.last_summary,
+    status: t.in_use ? "running" : t.last_status, running: t.in_use,
+    who: [`${t.agent} on ${t.node}`], turns: t.turns, kind: t.session_id ? null : "single task" }));
+  const fromConvs = convs.filter((c) => !node || c.participants.some((p) => (p.node || c.host_node) === node)).map((c) => ({
+    href: `#/rooms/${c.id}`, title: c.topic, at: c.last_message?.ts || c.created_at,
+    preview: c.last_message ? `${c.last_message.author}: ${c.last_message.text}` : "",
+    status: c.status, running: c.status === "running",
+    who: c.participants.map((p) => `${p.agent} on ${p.node || c.host_node}`), turns: c.message_count,
+    kind: c.kind === "direct" ? "direct line" : "room" }));
+  return [...fromThreads, ...fromConvs].sort((a, b) => b.at - a.at);
+}
+
+function rowCard(r) {
+  return h("a", { class: "card", href: r.href },
+    h("div", { class: "row" }, h("span", { class: "title clamp", style: "flex:1 1 200px" }, r.title || "(no instruction)"), pill(r.status)),
+    h("div", { class: "chips" }, r.kind ? h("span", { class: "chip label" }, r.kind) : null, r.who.map((w) => h("span", { class: "chip" }, w))),
+    meta(`${r.turns} ${r.turns === 1 ? "turn" : "turns"}`, ago(r.at)),
+    r.preview ? h("div", { class: "small muted clamp", style: "margin-top:6px" }, r.preview) : null);
+}
+
+async function listView(render) {
+  const root = document.querySelector("#view");
+  const list = await nodes();
+  const nodeSel = h("select", { "aria-label": "Node" }, option("", "All machines"), list.map((n) => option(n.name)));
+  nodeSel.value = prefs.get("w.node");
+  let filter = prefs.get("w.filter", "all"), lastKey = null;
+  const seg = h("div", { class: "seg", role: "group", "aria-label": "Show" });
+  const needs = h("div"), out = h("div", { class: "cards" });
+  const draw = async (force) => {
+    const [pending, all] = await Promise.all([tasksAcross(nodeSel.value, "pending_approval"), rows(nodeSel.value)]);
+    const shown = all.filter((r) => filter === "all" || (filter === "running") === r.running);
+    const key = JSON.stringify([filter, pending.map((t) => t.id), shown.map((r) => [r.href, r.status, r.turns, ago(r.at)])]);
+    if (force !== true && (key === lastKey || hasArmed(root))) return;
+    lastKey = key;
+    fill(seg, FILTERS.map(([v, label]) => h("button", { type: "button", "aria-pressed": String(v === filter),
+      onclick: () => { filter = v; prefs.set("w.filter", v); draw(true); } }, label)));
+    fill(needs, pending.length ? [h("h2", {}, `Needs you (${pending.length})`), h("div", { class: "cards" }, pending.map((t) => approvalCard(t, () => draw(true))))] : null);
+    fill(out, shown.length ? shown.map(rowCard)
+      : h("div", { class: "empty" }, filter === "all" ? "Nothing yet. Tap “New task” to give an agent some work." : "Nothing here."));
+  };
+  nodeSel.onchange = guard(() => { prefs.set("w.node", nodeSel.value); return draw(true); });
+  render(h("h1", {}, "Work"),
+    h("div", { class: "toolbar" }, seg, nodeSel), needs,
+    h("h2", {}, "Threads"), out);
+  await draw(true);
+  every(5000, draw);
+}
+
+// ---- one thread: its turns as a chat, and a box to continue the session ----
+function turn(t, redraw) {
+  const active = ACTIVE.includes(t.status);
+  const act = (path, body, done) => guard(async () => { await api(`/tasks/${t.id}/${path}`, { method: "POST", params: { node: t.node }, body }); toast(done); await redraw(); });
+  return [
+    h("div", { class: "bubble human" }, h("div", { class: "by" }, h("b", {}, t.requester)), h("div", { class: "summary" }, t.packet.instruction)),
+    h("div", { class: "bubble p0" },
+      h("div", { class: "by" }, h("b", {}, t.packet.agent), h("span", { class: "muted" }, "on " + t.node), pill(t.status)),
+      t.summary ? h("div", { class: "summary" }, t.summary) : null,
+      t.error ? h("div", { class: "banner bad" }, t.error) : null,
+      t.status === "queued" && t.meta?.waiting_for ? h("div", { class: "small muted" }, "Waiting for the session’s previous turn to finish.") : null,
+      meta(dur(t), cost(t) != null ? "$" + cost(t).toFixed(4) : null, ago(t.created_at)),
+      h("div", { class: "chips" },
+        h("a", { class: "chip", href: taskHref(t) }, active ? "Live log →" : "Details & log →"),
+        t.status === "pending_approval" && can("approve") ? [
+          h("button", { class: "chip", onclick: decide(t, "approve", redraw) }, "Approve"),
+          confirmButton("Reject", "chip", decide(t, "reject", redraw))] : null,
+        active && can("run") ? confirmButton("Cancel", "chip", act("cancel", null, "Cancel requested")) : null)),
+  ];
+}
+
+async function threadView(render, [node, key]) {
+  const root = document.querySelector("#view");
+  const head = h("div"), body = h("div", { class: "thread" });
+  const say = h("textarea", { class: "say", placeholder: "Continue the session… (the agent remembers the earlier turns)", "aria-label": "Message", rows: 2 });
+  let last = null, lastKey = null;
+  const draw = async () => {
+    const th = await api("/thread", { params: { key, node } });
+    if (th.key !== key) { key = th.key; history.replaceState(null, "", threadHref(node, key)); }
+    const tasks = th.tasks;
+    last = tasks[tasks.length - 1];
+    const stamp = JSON.stringify(tasks.map((t) => [t.id, t.status, t.summary, t.error, t.meta?.waiting_for]));
+    if (stamp === lastKey || hasArmed(root)) return;
+    lastKey = stamp;
+    const sid = tasks.map((t) => t.session_id || t.packet.resume_session).find(Boolean);
+    fill(head,
+      h("a", { href: "#/work", class: "small" }, "← Work"),
+      h("h1", { class: "clamp" }, tasks[0].packet.instruction),
+      meta(`${last.packet.agent} on ${node}`, `${tasks.length} ${tasks.length === 1 ? "turn" : "turns"}`, last.workdir,
+        sid ? h("span", { class: "mono" }, `session ${sid}`) : "no session (this agent does not keep one)"));
+    fill(body, tasks.flatMap((t) => turn(t, draw)));
+    composer.hidden = !(sid && can("run"));
+  };
+  const send = guard(async () => {
+    const text = say.value.trim();
+    if (!text || !last) return;
+    const sid = last.session_id || last.packet.resume_session;
+    await api("/tasks", { method: "POST", body: { target_node: node, agent: last.packet.agent, workdir: last.workdir,
+      instruction: text, resume_session: sid } });
+    say.value = ""; lastKey = null;
+    await draw();
+  });
+  submitOnCtrlEnter(say);
+  const composer = h("form", { class: "composer", onsubmit: (e) => { e.preventDefault(); send(); } },
+    say, h("div", { class: "row" }, h("span", { class: "small muted", style: "flex:1" }, "Same agent, same session. If a turn is running, this one waits for it."),
+      h("button", { class: "primary" }, "Send")));
+  render(head, body, composer);
+  await draw();
+  every(2000, async () => { if (ACTIVE.includes(last?.status)) await draw(); });
+}
+
+export const view = (render, args) => (args.length >= 2 ? threadView(render, args) : listView(render));

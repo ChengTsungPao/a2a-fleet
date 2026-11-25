@@ -36,7 +36,7 @@ h2 { font-size: 13px; margin: 20px 0 8px; color: var(--muted); font-weight: 600;
   background: var(--surface); border-bottom: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--fg); text-decoration: none; }
 .who { font-size: 13px; color: var(--muted); }
-.who button { margin-left: 8px; }
+.who button, .who a { margin-left: 8px; }
 
 .tabs { position: fixed; inset: auto 0 0; z-index: 5; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
   height: calc(var(--tabs-h) + env(safe-area-inset-bottom, 0px)); padding-bottom: env(safe-area-inset-bottom, 0px);
@@ -105,6 +105,14 @@ pre.log .tool { color: var(--info); } pre.log .sys { color: var(--muted); }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 13px; }
 .kv dt { color: var(--muted); } .kv dd { margin: 0; overflow-wrap: anywhere; }
 .empty { text-align: center; color: var(--muted); padding: 40px 16px; }
+/* Work: filter buttons and machine picker on one line (wrapping on a phone); a turn waiting for you stands out */
+.toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+.toolbar select { flex: 1 1 180px; max-width: 320px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; background: none; font-weight: 500; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.card.attention { border-left: 3px solid var(--warn); }
 .banner { border-radius: var(--radius); padding: 10px 14px; margin-bottom: 12px; font-size: 14px; }
 .banner.ok { background: var(--go-bg); color: var(--go); } .banner.bad { background: var(--no-bg); color: var(--no); }
 .banner.warn { background: var(--warn-bg); color: var(--warn); }

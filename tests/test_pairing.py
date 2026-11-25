@@ -137,14 +137,17 @@ def test_peer_problems_are_reported_as_502(tmp_path, monkeypatch):
         a.stop()
 
 
-def test_sessions_of_a_paired_node_are_listed_from_this_one(two):
+def test_threads_of_a_paired_node_are_read_from_this_one(two):
     a, b = two
     pair(a, b)
     r = a.api("POST", "/tasks", json={"target_node": "lap", "agent": "echo", "instruction": "hi", "resume_session": "sess-1"})
     assert r.status_code == 201, r.text
     for _ in range(200):
-        rows = a.api("GET", "/sessions", params={"node": "lap"}).json()
+        rows = a.api("GET", "/threads", params={"node": "lap"}).json()
         if rows and not rows[0]["in_use"]:
             break
-    assert [(s["session_id"], s["node"], s["tasks"]) for s in rows] == [("sess-1", "lap", 1)]
-    assert a.api("GET", "/sessions", token=VIEWER).status_code == 200  # reading is enough
+    assert [(t["key"], t["node"], t["turns"]) for t in rows] == [("echo:sess-1", "lap", 1)]
+    th = a.api("GET", "/thread", params={"node": "lap", "key": "echo:sess-1"}).json()
+    assert th["key"] == "echo:sess-1" and [t["summary"] for t in th["tasks"]] == ["HI"]
+    assert a.api("GET", "/thread", params={"key": "echo:none"}).status_code == 404
+    assert a.api("GET", "/threads", token=VIEWER).status_code == 200  # reading is enough

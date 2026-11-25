@@ -1,5 +1,5 @@
 // Rooms: conversations between agents, possibly on different machines and
-// different harnesses. List, start, and a chat view a human can join.
+// different harnesses. Start one, and a chat view a human can join (they are listed in Work).
 
 import { ago, api, can, chatAgents, confirmButton, every, fill, guard, h, meta, onlineNodes, option, pill, submitOnCtrlEnter, toast } from "../lib.js";
 
@@ -10,24 +10,6 @@ const outside = (author) => {
   const [kind, name] = author.split(":");
   return name && (kind === "human" || kind === "agent") ? { kind, name } : null;
 };
-
-// ---- list ----
-async function listView(render) {
-  const draw = async () => {
-    const convs = await api("/conversations");
-    render(h("h1", {}, "Conversations"),
-      h("p", { class: "muted small" }, "Agents on your machines talk to each other, each turn governed like any task."),
-      convs.length ? h("div", { class: "cards" }, convs.map((c) => h("a", { class: "card", href: `#/rooms/${c.id}` },
-        h("div", { class: "row" }, h("span", { class: "title clamp", style: "flex:1 1 200px" }, c.topic), pill(c.status)),
-        h("div", { class: "chips" }, c.kind === "direct" ? h("span", { class: "chip label" }, "direct line") : null,
-          c.participants.map((p) => h("span", { class: "chip" }, `${p.name} · ${who(p, c.host_node)}`))),
-        meta(`turn ${c.turn}/${c.max_turns}`, `by ${c.requester}`, ago(c.created_at)),
-        c.last_message ? h("div", { class: "small muted clamp", style: "margin-top:6px" }, `${c.last_message.author}: ${c.last_message.text}`) : null)))
-        : h("div", { class: "empty" }, "No conversations yet. Tap “New conversation” to put two agents in a room."));
-  };
-  await draw();
-  every(5000, draw);
-}
 
 // ---- start ----
 function participantRow(list, preset, onRemove) {
@@ -126,7 +108,7 @@ async function roomView(render, id) {
     more.hidden = direct;
     const key = JSON.stringify([c.status, c.turn, c.max_turns, c.topic, c.participants, ago(c.created_at)]);
     if (key !== headKey) { headKey = key; fill(head,
-      h("div", { class: "row" }, h("a", { href: "#/rooms", class: "small" }, "← Conversations"), pill(c.status)),
+      h("div", { class: "row" }, h("a", { href: "#/work", class: "small" }, "← Work"), pill(c.status)),
       h("div", { class: "card", style: "margin-top:10px" }, h("div", { class: "summary clamp-long" }, c.topic),
         meta(direct ? "direct line" : `turn ${c.turn}/${c.max_turns}`, `by ${c.requester}`, ago(c.created_at)),
         h("div", { class: "chips" }, c.participants.map((p, i) => h("span", { class: "chip p" + (i % 4) }, `${p.name} · ${who(p, c.host_node)}`))))); }
@@ -152,4 +134,4 @@ async function roomView(render, id) {
   every(1500, async () => { if (running) await draw(); });
 }
 
-export const view = (render, args) => (args[0] === "new" ? newView(render) : args.length ? roomView(render, args[0]) : listView(render));
+export const view = (render, args) => (args[0] === "new" ? newView(render) : roomView(render, args[0]));

@@ -387,30 +387,53 @@ class FleetService:
             for waiting in self._session_waiting.pop(key, []):
                 self._queue.put(waiting)
 
-    def sessions(self, limit: int = 500) -> list[dict[str, Any]]:
-        """The agent sessions this node's tasks used, newest first, from the last `limit` tasks.
+    @staticmethod
+    def thread_key(task: Task) -> str:
+        """The thread a task belongs to: its agent session, or the task alone when the agent
+        reported none (yet). A session is started by a task without `resume_session` (its id
+        is known once the agent reports it) and continued by tasks that pass that id back."""
+        sid = task.session_id or task.packet.resume_session
+        return f"{task.packet.agent}:{sid}" if sid else f"task:{task.id}"
 
-        A session is started by a task without `resume_session` (its id is only known once
-        the agent reports it) and continued by tasks that pass that id back."""
-        out: dict[tuple[str, str], dict[str, Any]] = {}
+    def _thread_tasks(self, limit: int) -> dict[str, list[Task]]:
+        """This node's last `limit` tasks by thread, newest first. A conversation's turns are
+        left out: the conversation (on the node hosting it) is their thread."""
+        out: dict[str, list[Task]] = {}
         for t in self.store.list_tasks(None, limit):  # newest first
-            sid = t.session_id or t.packet.resume_session
-            if not sid:
-                continue
-            s = out.get((t.packet.agent, sid))
-            if s is None:
-                s = out[(t.packet.agent, sid)] = {
-                    "session_id": sid, "agent": t.packet.agent, "node": self.cfg.node_name, "workdir": t.workdir,
-                    "last_task": t.id, "last_status": t.status.value, "last_at": t.created_at,
-                    "last_summary": (t.summary or t.error or "")[:300], "tasks": 0, "requesters": [],
-                    "conversation": None, "in_use": False}
-            s["tasks"] += 1
-            s["first_at"], s["title"] = t.created_at, t.packet.instruction[:200]  # overwritten until the oldest
-            s["conversation"] = s["conversation"] or t.packet.labels.get("conversation")
-            s["in_use"] = s["in_use"] or t.status in (TaskStatus.RUNNING, TaskStatus.QUEUED)
-            if t.requester not in s["requesters"]:
-                s["requesters"].append(t.requester)
-        return list(out.values())
+            if not t.packet.labels.get("conversation"):
+                out.setdefault(self.thread_key(t), []).append(t)
+        return out
+
+    def threads(self, limit: int = 500) -> list[dict[str, Any]]:
+        """One row per thread: who ran what, how many turns, the latest result, and whether a
+        turn is running or waiting for an approval."""
+        rows = []
+        for key, tasks in self._thread_tasks(limit).items():
+            last, first = tasks[0], tasks[-1]
+            statuses = {t.status for t in tasks}
+            requesters = list(dict.fromkeys(t.requester for t in reversed(tasks)))
+            rows.append({
+                "key": key, "node": self.cfg.node_name, "agent": last.packet.agent,
+                "session_id": next((t.session_id or t.packet.resume_session for t in tasks
+                                    if t.session_id or t.packet.resume_session), None),
+                "workdir": last.workdir, "title": first.packet.instruction[:200], "turns": len(tasks),
+                "first_at": first.created_at, "last_at": last.created_at, "last_task": last.id,
+                "last_status": last.status.value, "last_summary": (last.summary or last.error or "")[:300],
+                "requesters": requesters,
+                "in_use": bool(statuses & {TaskStatus.RUNNING, TaskStatus.QUEUED}),
+                "pending_approval": [t.id for t in tasks if t.status is TaskStatus.PENDING_APPROVAL]})
+        return rows
+
+    def thread(self, key: str, limit: int = 500) -> tuple[str, list[Task]]:
+        """The turns of one thread, oldest first, with the thread's current key: a task that
+        was alone ("task:<id>") moves to its session's thread once the agent reports one."""
+        threads = self._thread_tasks(limit)
+        if key not in threads and key.startswith("task:"):
+            task = self.store.get_task(key[5:])
+            key = self.thread_key(task) if task else key
+        if key not in threads:
+            raise NotFound(f"no thread '{key}' on node '{self.cfg.node_name}'")
+        return key, threads[key][::-1]
 
     # ---- housekeeping ----
     def sweep(self, now: float | None = None) -> None:
