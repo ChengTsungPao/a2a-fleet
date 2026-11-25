@@ -26,7 +26,10 @@ UI = {"/", "/static", "/remote", "/openapi.json", "/docs", "/docs/oauth2-redirec
 # Admin only: an operator is refused.
 ADMIN_ONLY = {("POST", "/api/v1/pair/open"), ("GET", "/api/v1/pair/status"), ("POST", "/api/v1/pair/join"),
               ("DELETE", "/api/v1/peers/{name}"), ("POST", "/api/v1/tokens"), ("GET", "/api/v1/discover"),
-              ("POST", "/api/v1/tasks/{task_id}/approval")}
+              ("POST", "/api/v1/tasks/{task_id}/approval"),
+              # Settings: installing software and joining a network on this computer
+              ("POST", "/api/v1/settings/install"), ("POST", "/api/v1/settings/agents/{kind}/enable"),
+              ("POST", "/api/v1/settings/zerotier/join")}
 
 # A valid request for every state-changing route, so a refusal is the scope check and not validation.
 REQUESTS = {
@@ -50,6 +53,9 @@ REQUESTS = {
     ("POST", "/api/v1/remote/media/{key}"): {},
     ("POST", "/api/v1/remote/power/{action}"): {"json": {"confirm": True}},
     ("PUT", "/api/v1/remote/files/upload"): {"params": {"name": "x.txt"}, "content": b"x"},
+    ("POST", "/api/v1/settings/install"): {"json": {"what": "claude"}},
+    ("POST", "/api/v1/settings/agents/{kind}/enable"): {},
+    ("POST", "/api/v1/settings/zerotier/join"): {"json": {"network": "8056c2e21c000001"}},
     ("POST", "/pair/claim"): {"json": {}},
     ("POST", "/bots/{name}/webhook"): {"json": {}},
 }
@@ -110,6 +116,7 @@ def setup(tmp_path, monkeypatch):
 def _fill(method, path, ids):
     names = {"{task_id}": ids["risky_id"] if path.endswith("/approval") else ids["task_id"],
              "{conv_id}": ids["conv_id"], "{thread_id}": ids["conv_id"], "{key}": "mute", "{action}": "lock",
+             "{kind}": "claude",
              "{name}": "hi" if "/remote/" in path else ("hello" if "/quick/" in path else "nobody")}
     for k, v in names.items():
         path = path.replace(k, v)

@@ -308,8 +308,15 @@ fleet audit-verify                                           # 驗證稽核鏈
 | Work（首頁） | agent 做的所有事都在這裡，一條一條「串」。最上面是 **Needs you**：等你批准的那一輪，直接按 Approve／Reject。下面的串分三種：同一個 agent session 的好幾輪（任務接續）、只有一輪的任務、agent 之間的對話（room 或 direct line）。可依狀態（All／Running／Finished）和機器篩選 |
 | Fleet | 看每台機器的狀態與用量、配對新電腦、一鍵動作、進入電腦控制 |
 | Map | 一張圖畫出所有節點與它們怎麼相連：實線是直連，虛線是經 hub 或反向通道；點一個節點看它的 agent、負載與連線 |
+| Settings（電腦在左側欄最下面，手機在底部） | 每台電腦裝了什麼。**ZeroTier 在最前面**，一步一步：① 安裝 ② 加入網路（顯示是否已在 ZeroTier Central 核准，沒核准時有連結）③ 這個節點是否已經用 ZeroTier 位址對外。接著是每台的 agent（Claude Code、Codex、Antigravity）：ready／已安裝但這台還沒用／沒安裝；最後是這個節點的名稱、版本、位址 |
 
 點進一條串會看到像聊天一樣的每一輪：你的指令、agent 的結果、狀態、時間、花費，以及「Details & log」看完整 log。底下的輸入框就是**接續同一個 session**（agent 記得前面的輪次）；那個 session 正在跑時，新的一輪會排隊。對話類的串則打開原本的聊天畫面，可以插話、追加回合、停止。右上角的 Audit 可以查誰做了什麼，並驗證紀錄沒被改過。舊連結（`#/tasks`、`#/rooms`、`#/approvals`）會自動轉到 Work。
+
+Settings 可以**安裝**，但只裝在你登入的那台電腦上，而且要 admin token：
+
+- **Agent**：按 Install 會跑該廠商的官方安裝程式（Claude Code `irm https://claude.ai/install.ps1 | iex`、Codex `irm https://chatgpt.com/codex/install.ps1 | iex`、Antigravity `irm https://antigravity.google/cli/install.ps1 | iex`；macOS／Linux 是對應的 `curl … | sh`），畫面上看得到輸出。裝好後這台馬上就能用那個 agent，不用重啟；這個選擇記在 `managed.toml`，`fleet.toml` 不會被改寫。已經裝了但這台還沒用的，按「Use on this node」。
+- **ZeroTier**：按 Install ZeroTier 會下載官方安裝程式。Windows 會在那台電腦上跳出權限提示，要有人在那台電腦前按「是」；macOS／Linux 需要管理員密碼，沒反應時改在那台的終端機跑 `fleet zerotier`。加入網路只要輸入 16 碼的 network ID。
+- **別台電腦**只能看狀態，不能從這裡替它安裝：fleet 呼叫別台時用的是配對時拿到的 operator token，刻意不讓一台機器替另一台裝軟體。要裝就開那台自己的頁面（卡片上有連結）。**還沒連上 ZeroTier 的電腦**別台本來就看不到，要在那台電腦上開 `http://127.0.0.1:<port>` 設定。
 
 電腦上是左側欄加寬版面（任務的 log 在結果旁邊，Ctrl+Enter 送出）；手機上是底部分頁，可「加到主畫面」當成 App（Hermit 這類把網頁包成 App 的工具也會抓到圖示：節點提供 PNG 圖示，`/favicon.ico`、`/apple-touch-icon.png` 也有）。
 

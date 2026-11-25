@@ -28,22 +28,16 @@ from .. import state
 from ..agents import resolve_command
 from ..config import INIT_TEMPLATE, config_path, load_config, toml_str
 from ..core.errors import Refused
+from ..host import zerotier
+from ..host.agents import installed_agents
 from ..net import discovery
-from . import zerotier
+from . import zerotier as zerotier_cli
 from .main import _append_token, _call, _client, local_endpoint
 
 MCP_NAME = "fleet"
 
 
 # ---- setup ----
-AGENT_COMMANDS = {"claude": "claude", "codex": "codex", "antigravity": "agy"}  # agent kind -> its CLI
-
-
-def installed_agents() -> list[str]:
-    """Agent kinds whose CLI is on this computer (on PATH or in its installer's folder)."""
-    return [kind for kind, command in AGENT_COMMANDS.items() if resolve_command(command)]
-
-
 def antigravity_hint() -> str | None:
     """The Antigravity app and its command-line tool `agy` install separately; fleet runs `agy`."""
     if resolve_command("agy"):
@@ -376,7 +370,7 @@ def register(sub: argparse._SubParsersAction) -> None:
         p.add_argument("--subnet", action="append", help="scan this subnet instead of the ZeroTier one (repeatable)")
         p.add_argument("--port", type=int, action="append", help="port to probe (default 8765-8767; repeatable)")
 
-    zerotier.register(sub)
+    zerotier_cli.register(sub)
 
     s = sub.add_parser("discover", help="find fleet nodes on the ZeroTier network")
     scan_args(s)

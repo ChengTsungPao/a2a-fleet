@@ -25,10 +25,11 @@ ALLOWED = {
     "conversations": {"net", "core", "auth", "models"},
     "bots": {"core", "auth", "config", "models"},          # chat platforms: they drive core, the app attaches them
     "pool": {"core", "auth", "config", "models"},          # optional: quotas for a shared node
-    "entry": {"conversations", "net", "core", "auth", "config", "models"},
+    "host": {"net", "agents", "config", "state"},  # this computer: ZeroTier and agent CLIs, installing them
+    "entry": {"conversations", "net", "core", "host", "auth", "config", "models"},
     # app is the only part that may know pc_remote: it mounts it when it is installed
     "app": {"entry", "conversations", "net", "core", "bots", "pool", "plugins", "auth", "config", "pc_remote"},
-    "cli": {"app", "entry", "net", "core", "agents", "auth", "config", "state"},  # the program's main: assembles everything
+    "cli": {"app", "entry", "net", "core", "host", "agents", "auth", "config", "state"},  # the program's main: assembles everything
 }
 
 

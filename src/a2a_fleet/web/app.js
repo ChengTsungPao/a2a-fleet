@@ -10,14 +10,15 @@ import { view as tasks } from "./views/tasks.js";
 import { view as work } from "./views/work.js";
 import { view as audit } from "./views/audit.js";
 import { view as compose } from "./views/compose.js";
+import { view as settings } from "./views/settings.js";
 
-const ROUTES = { work, fleet, map, rooms, tasks, audit, new: compose };
+const ROUTES = { work, fleet, map, settings, rooms, tasks, audit, new: compose };
 // Old links (bookmarks, home-screen tiles) to pages that are now part of Work. Single tasks and
 // conversations keep their own pages, so only the bare lists of those two move.
 const movedToWork = (name, args) =>
   name === "approvals" || name === "sessions" || ((name === "tasks" || name === "rooms") && !args.length);
 // The tab a page belongs to: everything about tasks, sessions and conversations is Work.
-const tabOf = (name) => (name === "fleet" || name === "map" || name === "audit" ? name : "work");
+const tabOf = (name) => (["fleet", "map", "settings", "audit"].includes(name) ? name : "work");
 
 async function refreshBadge() {
   if (!prefs.get("token")) return;
@@ -54,7 +55,7 @@ function pageTitle(name, args, signedIn) {
   if (name === "rooms" && args.length) return args[0] === "new" ? "New conversation" : "Conversation";
   if (name === "tasks" && args.length) return "Task";
   if (name === "work" && args.length) return "Thread";
-  return { work: "Work", map: "Map", audit: "Audit log", new: "New task" }[name] || "";
+  return { work: "Work", map: "Map", settings: "Settings", audit: "Audit log", new: "New task" }[name] || "";
 }
 
 // After a route change, move focus to the new page's heading (or the page) so keyboard and
@@ -81,7 +82,7 @@ async function route() {
   if (!signedIn) { fill(view, loginView()); return focusPage(view); }
 
   // "New task", except where the page has its own box at the bottom (a chat, a thread) or is a form
-  $(".fab").hidden = name === "new" || ((name === "rooms" || name === "work") && args.length > 0);
+  $(".fab").hidden = name === "new" || name === "settings" || ((name === "rooms" || name === "work") && args.length > 0);
 
   try {
     if (!session.me) session.me = await api("/me");
