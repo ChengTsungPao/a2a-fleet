@@ -321,8 +321,9 @@ class FleetService:
                 task.session_id = result.session_id
                 task.cost_usd = result.cost_usd
                 task.meta.update(result.meta)
-                if not result.ok:
-                    task.error = f"agent exited with code {task.exit_code}"
+                if not result.ok:  # exit code 0 and still not done: refused a permission, or an error event
+                    task.error = (f"agent exited with code {task.exit_code}" if task.exit_code
+                                  else "the agent stopped without finishing; see the result")
             else:
                 outcome = stopped
                 task.error = {TaskStatus.TIMED_OUT: f"timed out after {timeout}s",

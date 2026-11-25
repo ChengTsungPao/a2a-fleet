@@ -457,6 +457,7 @@ flowchart LR
 | 回答方是 headless 的新程序，不是對方螢幕上開著的那個視窗 | 它看不到對方視窗裡的對話 | 訊息要自帶上下文；同一個 thread 之後會記得 |
 | 每一輪要啟動一次 agent 程序 | 每則訊息有數秒到數十秒的延遲 | 需要多步判斷的事才用對話；確定性的指令用白名單動作 |
 | `codex exec` 預設不讓 MCP 工具自動執行 | 非互動的 Codex 呼叫 fleet 工具會被擋 | 加 `--approve-for-me`；互動模式則在 Codex 裡批准 |
+| fleet 跑 agent 時沒有人能按「允許」 | Antigravity 預設（request-review）連讀檔都被擋，任務做不了事；Claude Code 被拒的動作也做不成。任務會標成 failed，結果裡寫出被擋的動作 | 要它自己動手的那台，在 `fleet.toml` 的 agent 加 `extra_args`：Antigravity `["--dangerously-skip-permissions"]`，Claude Code `["--permission-mode", "bypassPermissions"]`，重啟節點。開了之後，能派任務到那台的人都能讓它不經同意執行指令、改檔案 |
 | Antigravity 的非互動模式需要自行授權工具 | `agy` 被派工時若要改檔案，可能卡在權限 | 在該節點的 `[agents.antigravity] extra_args` 設 `--mode` 或權限旗標 |
 | 對話由收到請求的節點主持 | 在桌機開的討論室，要在桌機的 UI 才看得到 | 固定用一台當入口 |
 
