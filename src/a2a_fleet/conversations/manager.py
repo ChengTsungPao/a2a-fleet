@@ -304,8 +304,8 @@ class ConversationManager:
         """The conversation ended mid-turn: do not leave the agent running."""
         try:
             await self.fleet.cancel(task.id, node, caller)
-        except Exception:
-            pass
+        except Exception as e:  # the conversation still ends; say what may be left running
+            log.warning("could not cancel task %s on %s after its conversation ended: %s", task.id, node, e)
 
     def _record(self, conv: Conversation, p: Participant, task: Task, node: str, delivered: int) -> None:
         """Turn a finished task into the participant's message, or end the conversation."""

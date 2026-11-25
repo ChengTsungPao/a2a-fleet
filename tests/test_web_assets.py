@@ -68,8 +68,9 @@ def test_work_is_the_one_place_for_tasks_sessions_rooms_and_approvals():
     tabs = html[html.index('<nav class="tabs"'):html.index("</nav>")]
     assert [t.split('"')[0] for t in tabs.split('href="#/')[1:]] == ["work", "fleet", "map"]
     app = (SRC / "a2a_fleet/web/app.js").read_text(encoding="utf-8")
+    rule = app.split("const movedToWork")[1].split(";")[0]
     for old in ("approvals", "sessions", "tasks", "rooms"):  # old links still land somewhere
-        assert f"{old}:" in app.split("const FOLDED")[1].splitlines()[0]
+        assert f'"{old}"' in rule
 
 
 def test_ui_files_are_revalidated_so_an_upgrade_reaches_phones(tmp_path):
