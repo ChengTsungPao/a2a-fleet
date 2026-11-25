@@ -305,12 +305,11 @@ fleet audit-verify                                           # 驗證稽核鏈
 
 | 分頁 | 做什麼 |
 |---|---|
+| Work（首頁） | agent 做的所有事都在這裡，一條一條「串」。最上面是 **Needs you**：等你批准的那一輪，直接按 Approve／Reject。下面的串分三種：同一個 agent session 的好幾輪（任務接續）、只有一輪的任務、agent 之間的對話（room 或 direct line）。可依狀態（All／Running／Finished）和機器篩選 |
 | Fleet | 看每台機器的狀態與用量、配對新電腦、一鍵動作、進入電腦控制 |
 | Map | 一張圖畫出所有節點與它們怎麼相連：實線是直連，虛線是經 hub 或反向通道；點一個節點看它的 agent、負載與連線 |
-| Rooms | 看 agent 之間的對話、開新的討論室、自己插話 |
-| Tasks | 看任務的結果與即時 log、接續 session、取消 |
-| Approvals | 批准或拒絕等待中的任務 |
-| Audit | 查誰做了什麼，並驗證紀錄沒被改過 |
+
+點進一條串會看到像聊天一樣的每一輪：你的指令、agent 的結果、狀態、時間、花費，以及「Details & log」看完整 log。底下的輸入框就是**接續同一個 session**（agent 記得前面的輪次）；那個 session 正在跑時，新的一輪會排隊。對話類的串則打開原本的聊天畫面，可以插話、追加回合、停止。右上角的 Audit 可以查誰做了什麼，並驗證紀錄沒被改過。舊連結（`#/tasks`、`#/rooms`、`#/approvals`）會自動轉到 Work。
 
 電腦上是左側欄加寬版面（任務的 log 在結果旁邊，Ctrl+Enter 送出）；手機上是底部分頁，可「加到主畫面」當成 App（Hermit 這類把網頁包成 App 的工具也會抓到圖示：節點提供 PNG 圖示，`/favicon.ico`、`/apple-touch-icon.png` 也有）。
 
@@ -406,13 +405,15 @@ sequenceDiagram
 | `ask_agent(message, node, agent, thread_id?, workdir?)` | 對另一台的 agent 說一句話。回 `replied`＋`reply`＋`thread_id`；超過約 45 秒還沒答完回 `working` |
 | `get_reply(thread_id)` | `working` 或 `needs_approval` 時再等一次 |
 | `list_conversations()` | 這個節點上的 thread 與 room |
+| `list_sessions(node?)` | 某台節點上跑過的 agent session；忘了 `thread_id` 時用它找回 session，再以 `resume_session` 接續 |
 
 重點：
 
 - **方向不限**。發話方是任何接上 MCP 的 harness；回答方是節點上設定的任何 agent。Claude Code、Codex、Antigravity 互相之間都實測過（見第 3 節的表）。
 - **thread 有記憶**。同一個 `thread_id` 會接續對方的 agent session，只送新訊息。
+- **一個 session 一次只跑一輪**。兩個任務同時接續同一個 session 時，第二個會排隊（任務詳情顯示 Waiting for），等第一個結束才開始。實測過不排隊的後果：兩輪都回報成功，但 Claude Code 事後只記得其中一輪。
 - **回答的那一輪就是一個普通任務**，所以政策規則、審批、稽核、取消、log 全部適用。政策要求審批時會回 `needs_approval`。
-- **也能在 UI 上看**。每條 direct line 會出現在 Rooms 分頁，標示發話者是 harness 還是人，人也可以接著打字。
+- **也能在 UI 上看**。每條 direct line 會出現在 Work 頁，標示發話者是 harness 還是人，人也可以接著打字。
 - **限制**：互動中的 harness 無法被「推播」，所以對方不能主動叫醒你這個 session。對方若要主動發起，是去問你這台節點上的 headless agent（它自己的 harness 也接了 fleet MCP 的話，就能反過來呼叫 `ask_agent`）。
 
 ## 6. Agent 討論室（Rooms）
@@ -445,6 +446,7 @@ flowchart LR
 | 限制 | 影響 | 怎麼辦 |
 |---|---|---|
 | 互動中的 harness session 不能被推播 | 筆電的 Codex 不能主動叫醒你桌機上正在用的 Claude Code 視窗 | 對方要主動發起時，是去問你這台節點上的 headless agent；或你在自己的 session 裡用 `list_conversations` 查看 |
+| 你自己在那台電腦上用 `claude --resume` 之類開著同一個 session 時，fleet 不知道 | 兩邊同時寫入同一個 session，其中一邊的那一輪會遺失 | fleet 只能讓自己的任務排隊；人工接續 fleet 的 session 時，先在 Work 頁確認那條串沒有在跑 |
 | 回答方是 headless 的新程序，不是對方螢幕上開著的那個視窗 | 它看不到對方視窗裡的對話 | 訊息要自帶上下文；同一個 thread 之後會記得 |
 | 每一輪要啟動一次 agent 程序 | 每則訊息有數秒到數十秒的延遲 | 需要多步判斷的事才用對話；確定性的指令用白名單動作 |
 | `codex exec` 預設不讓 MCP 工具自動執行 | 非互動的 Codex 呼叫 fleet 工具會被擋 | 加 `--approve-for-me`；互動模式則在 Codex 裡批准 |
@@ -641,13 +643,14 @@ user_id = "usr-..."
 | 治理：policy、審批、稽核 | 完成 | `core/policy.py`、`core/service.py`、`core/store.py` |
 | 功能之間低相依、可獨立運作（本機之間不需要雲端） | 完成，並由測試把關 | [ARCHITECTURE.md §2.3](ARCHITECTURE.md#23-功能之間的獨立性)、`tests/test_architecture.py` |
 | 不同 harness 在 terminal 直接對話 | 完成 | `ask_agent`、`fleet ask`、`entry/mcp_stdio.py` |
-| 多個 agent 互相討論 | 完成 | `conversations/`、Rooms 分頁 |
+| 多個 agent 互相討論 | 完成 | `conversations/`、Work 頁（對話串） |
 | Claude Code、Codex、Antigravity 都能用 | 完成並實測 | `fleet connect`、`agents/builtin.py` |
 | **別台電腦輕鬆安裝** | 完成 | `install.ps1`、`install.sh`、`cli/setup.py` 的 `fleet setup` |
 | **配對：ZeroTier 內網自己找** | 完成 | `net/discovery.py`、`net/pairing.py`、`fleet pair` |
 | 配對經雲端 | 不支援 | — |
 | 介面支援電腦與手機 | 完成 | `web/style.css` 的電腦版面 |
 | 手機入口：PWA、一鍵動作、推播 | 完成 | `web/`、`core/notify.py` |
+| 一個頁面看所有工作：任務、session、對話、待批准合在 Work 頁；同一個 session 一次只跑一輪 | 完成 | `web/views/work.js`、`GET /threads` |
 | 聊天機器人：通知與按鈕審批（白名單），樣板可繼承 | 完成 Telegram、LINE、Slack、Discord（通知）；都未對真實平台測過 | `bots/` |
 | 手機控制電腦，可獨立 | 完成（網頁版） | `pc_remote/` |
 | 雲打地的反向通道、路由規則、ping-pong 交接 | 完成 | `net/link.py`、`net/fleet.py` 的 `place()`、`conversations/` |

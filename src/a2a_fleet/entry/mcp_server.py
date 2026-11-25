@@ -121,6 +121,15 @@ def build_mcp(fleet: Fleet, conversations: ConversationManager) -> MCPServer:
         return [t.brief() for t in await fleet.list(node, caller(), status, min(limit, 100))]
 
     @tool
+    async def list_sessions(node: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
+        """Agent sessions run on a node, newest first: session_id, agent, first instruction (title),
+        number of turns, last result, and whether a task in it is running. Pass a session_id as
+        `resume_session` to start_task to continue it; a task for a session that is in use waits."""
+        rows = [t for t in await fleet.threads(node, caller()) if t["session_id"]]
+        return [{k: t[k] for k in ("session_id", "agent", "node", "title", "turns", "last_at", "last_status",
+                                   "last_summary", "in_use")} for t in rows[:min(max(limit, 1), 100)]]
+
+    @tool
     async def ask_agent(message: str, node: str | None = None, agent: str = "claude",
                         thread_id: str | None = None, workdir: str | None = None, wait_s: int = 45) -> dict[str, Any]:
         """Talk directly to an agent on another machine and get its reply.

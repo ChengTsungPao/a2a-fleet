@@ -1,34 +1,10 @@
-// Tasks: the list across nodes, and one task with its result and live log.
+// One task: its result, live log and actions. Lists of tasks live in Work (views/work.js).
 
-import { ACTIVE, ago, api, can, confirmButton, dur, every, fill, guard, h, hasArmed, meta, nodes, option, pill, prefs, taskHref, tasksAcross, toast } from "../lib.js";
+import { ACTIVE, ago, api, can, confirmButton, dur, every, fill, guard, h, hasArmed, meta, pill, prefs, toast } from "../lib.js";
+import { threadOf } from "./work.js";
 
 // What the run cost, for any harness; tasks stored before cost_usd existed kept it in meta.
 const cost = (t) => t.cost_usd ?? t.meta?.total_cost_usd ?? null;
-
-const STATUSES = ["running", "queued", "pending_approval", "succeeded", "failed", "cancelled", "rejected", "timed_out", "expired", "interrupted"];
-
-export function taskCard(t) {
-  return h("a", { class: "card", href: taskHref(t) },
-    h("div", { class: "row" }, h("span", { class: "title clamp", style: "flex:1 1 200px" }, t.packet.instruction), pill(t.status)),
-    meta(`${t.packet.agent} on ${t.node}`, `by ${t.requester}`, ago(t.created_at), dur(t)),
-    t.summary ? h("div", { class: "small muted clamp", style: "margin-top:6px" }, t.summary) : null);
-}
-
-async function listView(render) {
-  const list = await nodes();
-  const nodeSel = h("select", { id: "f-node", "aria-label": "Node" }, option("", "All nodes"), list.map((n) => option(n.name)));
-  const statusSel = h("select", { id: "f-status", "aria-label": "Status" }, option("", "Any status"), STATUSES.map((s) => option(s, s.replace("_", " "))));
-  nodeSel.value = prefs.get("f.node"); statusSel.value = prefs.get("f.status");
-  const out = h("div", { class: "cards" });
-  const draw = async () => {
-    const tasks = await tasksAcross(nodeSel.value, statusSel.value);
-    fill(out, tasks.length ? tasks.map(taskCard) : h("div", { class: "empty" }, "No tasks yet. Tap “New task” to delegate one."));
-  };
-  nodeSel.onchange = statusSel.onchange = guard(() => { prefs.set("f.node", nodeSel.value); prefs.set("f.status", statusSel.value); return draw(); });
-  render(h("h1", {}, "Tasks"), h("div", { class: "grid2", style: "margin-bottom:12px" }, nodeSel, statusSel), out);
-  await draw();
-  every(5000, draw);
-}
 
 // Turn agent event streams (Claude stream-json, Codex --json, Antigravity stream-json) into readable lines.
 function prettyLine(line) {
@@ -102,7 +78,7 @@ function logPane(id, node) {
 function detailsList(t, open) {
   const p = t.packet;
   const rows = [["Task", t.id], ["Workdir", t.workdir], ["Session", t.session_id], ["Exit code", t.exit_code], ["Policy rule", t.policy_rule],
-    ["Memory", p.memory_ref.join(", ")], ["Resumed from", p.resume_session], ["Conversation", p.labels?.conversation],
+    ["Memory", p.memory_ref.join(", ")], ["Resumed from", p.resume_session], ["Waiting for", t.status === "queued" ? t.meta?.waiting_for : null],["Conversation", p.labels?.conversation],
     ["Approval", t.approval && `${t.approval.decision} by ${t.approval.decided_by}${t.approval.reason ? " — " + t.approval.reason : ""}`],
     ["Cost", cost(t) != null ? "$" + cost(t).toFixed(4) : null]];
   return h("details", { open }, h("summary", {}, "Details"), h("dl", { class: "kv card", style: "margin-top:8px" },
@@ -128,7 +104,7 @@ async function detailView(render, [id, node]) {
       const open = !!head.querySelector("details")?.open;
       durEl = h("span", {}, dur(t) || "");
       fill(head,
-        h("div", { class: "row" }, h("a", { href: room ? `#/rooms/${room}` : "#/tasks", class: "small" }, room ? "← Conversation" : "← Tasks"), pill(t.status)),
+        h("div", { class: "row" }, h("a", { href: threadOf(t), class: "small" }, room ? "← Conversation" : "← Thread"), pill(t.status)),
         h("div", { class: "card", style: "margin-top:10px" }, h("div", { class: "summary clamp-long" }, p.instruction),
           meta(`${p.agent} on ${t.node}`, `by ${t.requester}`, ago(t.created_at), durEl)),
         t.status === "pending_approval" ? h("div", { class: "banner warn" }, `Needs approval (rule “${t.policy_rule}”).`,
@@ -152,4 +128,4 @@ async function detailView(render, [id, node]) {
   every(1500, async () => { if (ACTIVE.includes(lastStatus)) await draw(); });
 }
 
-export const view = (render, args, query) => (args.length ? detailView(render, args, query) : listView(render));
+export const view = (render, args, query) => detailView(render, args, query);

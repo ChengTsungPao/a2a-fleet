@@ -1,6 +1,7 @@
 // New task: node, agent and instruction are required; everything else is optional.
 
-import { api, chatAgents, fill, guard, h, onlineNodes, option, prefs, submitOnCtrlEnter, taskHref, uuid } from "../lib.js";
+import { api, chatAgents, fill, guard, h, onlineNodes, option, prefs, submitOnCtrlEnter, uuid } from "../lib.js";
+import { threadOf } from "./work.js";
 
 export async function view(render, _args, q) {
   const list = await onlineNodes();
@@ -42,10 +43,12 @@ export async function view(render, _args, q) {
           requires: node.value === "auto" ? words(requires) : [], memory_ref: words(mem), resume_session: resume.value || null,
           timeout_s: timeout.value ? Number(timeout.value) : null, idempotency_key: uuid() } });
         prefs.set("draft", null); prefs.set("node", node.value); prefs.set("agent", agent.value);
-        location.hash = taskHref(t);
+        location.hash = threadOf(t);
       } finally { submit.disabled = false; }
     }),
   }, h("h1", {}, resume.value ? "Continue session" : "New task"),
+    resume.value ? null : h("p", { class: "small muted" }, "One agent, one job. For several agents talking it over, ",
+      h("a", { href: "#/rooms/new" }, "start a discussion"), "."),
     h("div", { class: "grid2" }, h("div", {}, h("label", { htmlFor: "f-node" }, "Node"), node), h("div", {}, h("label", { htmlFor: "f-agent" }, "Agent"), agent)),
     reqRow,
     h("label", { htmlFor: "f-inst" }, "Instruction"), instruction,

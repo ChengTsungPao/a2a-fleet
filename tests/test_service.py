@@ -6,7 +6,7 @@ from conftest import PY, wait_done, wait_status
 
 from a2a_fleet.auth import Principal
 from a2a_fleet.core.policy import PolicyError
-from a2a_fleet.core.service import Conflict, FleetService
+from a2a_fleet.core.service import Conflict, FleetService, NotFound
 from a2a_fleet.models import ApprovalDecision, DelegationPacket, TaskStatus
 
 
@@ -187,3 +187,77 @@ def test_antigravity_adapter_reads_its_event_stream(tmp_path):
     assert not bad.ok and bad.summary == "empty prompt"
     out.write_text("")
     assert not adapter.parse(out, err, 1).ok
+
+
+def _waiting_for(svc, task_id, holder, timeout=10):
+    end = time.time() + timeout
+    while time.time() < end:
+        t = svc.get(task_id)
+        if t.meta.get("waiting_for") == holder:
+            return t
+        time.sleep(0.05)
+    raise AssertionError(f"{task_id} is not waiting for {holder}: {svc.get(task_id).meta}")
+
+
+def test_one_task_at_a_time_per_agent_session(svc, operator):
+    """Two runs resuming one session both report success, but the agent keeps only one
+    of the turns; so the second waits for the first."""
+    first = svc.submit(P(agent="sleep", instruction="x", resume_session="s1"), operator).id
+    wait_status(svc, first, TaskStatus.RUNNING)
+    second = svc.submit(P(agent="sleep", instruction="y", resume_session="s1"), operator).id
+    assert _waiting_for(svc, second, first).status is TaskStatus.QUEUED
+    # another session, or the same id for another agent, is not held up
+    assert wait_done(svc, svc.submit(P(instruction="z", resume_session="s1"), operator).id).status is TaskStatus.SUCCEEDED
+    assert svc.get(second).status is TaskStatus.QUEUED
+    svc.cancel(first, operator)
+    wait_status(svc, second, TaskStatus.RUNNING)
+    assert "waiting_for" not in svc.get(second).meta
+    svc.cancel(second, operator)
+    assert wait_done(svc, second).status is TaskStatus.CANCELLED
+
+
+def test_a_cancelled_waiter_does_not_strand_the_next(svc, operator):
+    holder = svc.submit(P(agent="sleep", instruction="x", resume_session="s9"), operator).id
+    wait_status(svc, holder, TaskStatus.RUNNING)
+    a = svc.submit(P(agent="sleep", instruction="a", resume_session="s9"), operator).id
+    b = svc.submit(P(agent="sleep", instruction="b", resume_session="s9"), operator).id
+    _waiting_for(svc, a, holder)
+    _waiting_for(svc, b, holder)
+    svc.cancel(a, operator)
+    svc.cancel(holder, operator)
+    wait_status(svc, b, TaskStatus.RUNNING)
+    assert wait_done(svc, a).status is TaskStatus.CANCELLED
+    svc.cancel(b, operator)
+    assert wait_done(svc, b).status is TaskStatus.CANCELLED
+
+
+def test_threads_group_tasks_by_session(svc, operator):
+    for text, session in (("start s1", "s1"), ("more s1", "s1"), ("start s2", "s2")):
+        wait_done(svc, svc.submit(P(instruction=text, resume_session=session), operator).id)
+    alone = wait_done(svc, svc.submit(P(instruction="no session"), operator).id)  # echo reports none
+    room = P(instruction="a room's turn", resume_session="s1", labels={"conversation": "c_1"})
+    wait_done(svc, svc.submit(room, operator).id)  # its thread is the conversation, not s1
+    rows = {t["key"]: t for t in svc.threads()}
+    assert set(rows) == {"echo:s1", "echo:s2", f"task:{alone.id}"}
+    s1 = rows["echo:s1"]
+    assert (s1["turns"], s1["title"], s1["last_summary"], s1["session_id"], s1["in_use"]) == (2, "start s1", "MORE S1", "s1", False)
+    assert s1["requesters"] == ["desktop"] and s1["first_at"] <= s1["last_at"] and s1["pending_approval"] == []
+    assert rows[f"task:{alone.id}"]["session_id"] is None
+    key, turns = svc.thread("echo:s1")
+    assert key == "echo:s1" and [t.packet.instruction for t in turns] == ["start s1", "more s1"]  # oldest first
+    with pytest.raises(NotFound):
+        svc.thread("echo:nope")
+
+
+def test_a_task_alone_moves_to_its_session_thread(svc, operator):
+    """A first turn has no session id until the agent reports it; its old key still finds it."""
+    t = wait_done(svc, svc.submit(P(instruction="first"), operator).id)
+    t.session_id = "s7"  # as if the agent had reported one
+    svc.store.save_task(t)
+    assert svc.thread(f"task:{t.id}")[0] == "echo:s7"
+
+
+def test_threads_flag_turns_waiting_for_approval(svc, operator):
+    t = svc.submit(P(instruction="deploy it", resume_session="s3"), operator)  # the "risky" rule
+    row = next(r for r in svc.threads() if r["key"] == "echo:s3")
+    assert row["pending_approval"] == [t.id] and row["last_status"] == "pending_approval"

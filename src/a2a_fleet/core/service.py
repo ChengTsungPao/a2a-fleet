@@ -80,6 +80,10 @@ class FleetService:
         self._queue: queue.Queue[str | None] = queue.Queue()
         self._lock = threading.RLock()
         self._cancel: dict[str, threading.Event] = {}
+        # One task at a time per agent session: two runs resuming the same session both
+        # "succeed", but the agent keeps only one of the two turns (seen with Claude Code).
+        self._session_holder: dict[tuple[str, str], str] = {}  # (agent, session) -> running task
+        self._session_waiting: dict[tuple[str, str], list[str]] = {}
         self._threads: list[threading.Thread] = []
         self._stop = threading.Event()
 
@@ -317,6 +321,7 @@ class FleetService:
             self._cancel.pop(task_id, None)
         with self._lock:
             self._finish(task, outcome)
+            self._release_session(task)
 
     def _secret_env_names(self) -> set[str]:
         """Environment variables that hold this node's own credentials."""
@@ -351,11 +356,84 @@ class FleetService:
             task = self.store.get_task(task_id)
             if task is None or task.status is not TaskStatus.QUEUED:
                 return None
+            key = self._session_key(task)
+            if key:
+                holder = self._session_holder.get(key)
+                if holder and holder != task_id:  # stays queued; started again when the holder ends
+                    self._session_waiting.setdefault(key, []).append(task_id)
+                    if task.meta.get("waiting_for") != holder:
+                        task.meta["waiting_for"] = holder
+                        self.store.save_task(task)
+                    return None
+                self._session_holder[key] = task_id
+                task.meta.pop("waiting_for", None)
             cancel = self._cancel[task_id] = threading.Event()
             task.status, task.started_at = TaskStatus.RUNNING, time.time()
             self.store.save_task(task)
             self.store.audit("system", "task.started", task.id)
         return task, cancel
+
+    @staticmethod
+    def _session_key(task: Task) -> tuple[str, str] | None:
+        s = task.packet.resume_session
+        return (task.packet.agent, s) if s else None
+
+    def _release_session(self, task: Task) -> None:
+        """Called with the lock held when a task ends: let the tasks waiting for its session
+        try again (all of them, so one cancelled meanwhile cannot strand the rest)."""
+        key = self._session_key(task)
+        if key and self._session_holder.get(key) == task.id:
+            del self._session_holder[key]
+            for waiting in self._session_waiting.pop(key, []):
+                self._queue.put(waiting)
+
+    @staticmethod
+    def thread_key(task: Task) -> str:
+        """The thread a task belongs to: its agent session, or the task alone when the agent
+        reported none (yet). A session is started by a task without `resume_session` (its id
+        is known once the agent reports it) and continued by tasks that pass that id back."""
+        sid = task.session_id or task.packet.resume_session
+        return f"{task.packet.agent}:{sid}" if sid else f"task:{task.id}"
+
+    def _thread_tasks(self, limit: int) -> dict[str, list[Task]]:
+        """This node's last `limit` tasks by thread, newest first. A conversation's turns are
+        left out: the conversation (on the node hosting it) is their thread."""
+        out: dict[str, list[Task]] = {}
+        for t in self.store.list_tasks(None, limit):  # newest first
+            if not t.packet.labels.get("conversation"):
+                out.setdefault(self.thread_key(t), []).append(t)
+        return out
+
+    def threads(self, limit: int = 500) -> list[dict[str, Any]]:
+        """One row per thread: who ran what, how many turns, the latest result, and whether a
+        turn is running or waiting for an approval."""
+        rows = []
+        for key, tasks in self._thread_tasks(limit).items():
+            last, first = tasks[0], tasks[-1]
+            statuses = {t.status for t in tasks}
+            requesters = list(dict.fromkeys(t.requester for t in reversed(tasks)))
+            rows.append({
+                "key": key, "node": self.cfg.node_name, "agent": last.packet.agent,
+                "session_id": next((t.session_id or t.packet.resume_session for t in tasks
+                                    if t.session_id or t.packet.resume_session), None),
+                "workdir": last.workdir, "title": first.packet.instruction[:200], "turns": len(tasks),
+                "first_at": first.created_at, "last_at": last.created_at, "last_task": last.id,
+                "last_status": last.status.value, "last_summary": (last.summary or last.error or "")[:300],
+                "requesters": requesters,
+                "in_use": bool(statuses & {TaskStatus.RUNNING, TaskStatus.QUEUED}),
+                "pending_approval": [t.id for t in tasks if t.status is TaskStatus.PENDING_APPROVAL]})
+        return rows
+
+    def thread(self, key: str, limit: int = 500) -> tuple[str, list[Task]]:
+        """The turns of one thread, oldest first, with the thread's current key: a task that
+        was alone ("task:<id>") moves to its session's thread once the agent reports one."""
+        threads = self._thread_tasks(limit)
+        if key not in threads and key.startswith("task:"):
+            task = self.store.get_task(key[5:])
+            key = self.thread_key(task) if task else key
+        if key not in threads:
+            raise NotFound(f"no thread '{key}' on node '{self.cfg.node_name}'")
+        return key, threads[key][::-1]
 
     # ---- housekeeping ----
     def sweep(self, now: float | None = None) -> None:
