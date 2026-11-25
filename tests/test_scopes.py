@@ -20,7 +20,8 @@ def H(token):
 # Reachable without a token. Everything else must answer 401 first.
 PUBLIC = {("GET", "/healthz"), ("GET", "/pair/hello"), ("POST", "/pair/claim"), ("POST", "/bots/{name}/webhook"),
           ("GET", "/remote/host.json")}  # the remote page's own settings: a key name and a link, no data
-UI = {"/", "/static", "/remote", "/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}  # pages, no data
+UI = {"/", "/static", "/remote", "/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc",  # pages, no data
+      "/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"}  # the app icon, for phones
 
 # Admin only: an operator is refused.
 ADMIN_ONLY = {("POST", "/api/v1/pair/open"), ("GET", "/api/v1/pair/status"), ("POST", "/api/v1/pair/join"),
