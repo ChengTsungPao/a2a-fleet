@@ -256,15 +256,15 @@ def test_only_zerotier_interfaces_are_scanned(monkeypatch):
 
     Addr = namedtuple("Addr", "family address netmask")
     monkeypatch.setattr(discovery.psutil, "net_if_addrs", lambda: {
-        "ZeroTier One [88c5b1f3391227ce]": [Addr(socket.AF_INET, "10.46.54.233", "255.255.255.0")],
+        "ZeroTier One [0123456789abcdef]": [Addr(socket.AF_INET, "10.147.17.5", "255.255.255.0")],
         "ztabc123": [Addr(socket.AF_INET, "172.25.0.5", "255.255.0.0"), Addr(socket.AF_INET6, "fe80::1", None)],
         "Wi-Fi": [Addr(socket.AF_INET, "192.168.1.2", "255.255.255.0")],
-        "Tailscale": [Addr(socket.AF_INET, "100.86.140.46", "255.255.255.255")],
+        "Tailscale": [Addr(socket.AF_INET, "100.64.0.1", "255.255.255.255")],
     })
     nets = discovery.overlay_networks()
-    assert [(n.address, str(n.network)) for n in nets] == [("10.46.54.233", "10.46.54.0/24"), ("172.25.0.5", "172.25.0.0/16")]
-    assert discovery.overlay_address() == "10.46.54.233"
-    assert len(discovery.hosts_of(["10.46.54.0/24"])) == 254 and discovery.hosts_of(["10.0.0.7/32"]) == ["10.0.0.7"]
+    assert [(n.address, str(n.network)) for n in nets] == [("10.147.17.5", "10.147.17.0/24"), ("172.25.0.5", "172.25.0.0/16")]
+    assert discovery.overlay_address() == "10.147.17.5"
+    assert len(discovery.hosts_of(["10.147.17.0/24"])) == 254 and discovery.hosts_of(["10.0.0.7/32"]) == ["10.0.0.7"]
     with pytest.raises(Refused, match="too large"):
         discovery.hosts_of()  # the /16 is refused rather than walked
     monkeypatch.setattr(discovery.psutil, "net_if_addrs", lambda: {})
