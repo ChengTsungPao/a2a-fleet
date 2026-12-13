@@ -190,7 +190,7 @@ a.plain { color: inherit; text-decoration: none; display: block; }
 .fleetmap .node:focus-visible rect { stroke: var(--accent); stroke-width: 2.5; }
 .fleetmap .node.online rect { stroke: var(--go); }
 .fleetmap .node.offline rect { stroke: var(--no); }
-.fleetmap .node.unknown rect, .fleetmap .node.planned rect { stroke-dasharray: 5 4; fill: none; }
+.fleetmap .node.unknown rect, .fleetmap .node.planned rect { stroke-dasharray: 5 4; fill: var(--bg); }
 .fleetmap .dot { fill: var(--muted); }
 .fleetmap .online .dot { fill: var(--go); } .fleetmap .offline .dot { fill: var(--no); }
 .fleetmap .name { fill: var(--fg); font: 600 14px var(--body); }

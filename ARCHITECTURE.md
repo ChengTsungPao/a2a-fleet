@@ -784,7 +784,7 @@ flowchart LR
 | `app.js` | 路由與登入。新增頁面＝寫一個 view、加進 `ROUTES` |
 | `lib.js` | 共用：DOM 建構（`h`、`fill`）、API client、格式化、輪詢計時器、二次點擊確認按鈕、Ctrl+Enter 送出 |
 | `views/fleet.js` | 節點卡、雲端佔位卡、配對卡、用量表 |
-| `views/map.js` | 節點地圖：把 `/nodes` 回傳的節點與 `links` 畫成 SVG；只經由 peer 得知的節點畫成虛線；連線會繞過中間的節點 |
+| `views/map.js` | 節點地圖：把 `/nodes` 回傳的節點與 `links` 畫成 SVG，由上到下分四層：雲端 hub、本機、已配對的電腦、只經由 peer 得知的電腦（虛線）；一層放不下就換行（手機一列兩個），所以連線都在層與層之間，標籤不會被方框蓋住；連線會繞過中間的節點 |
 | `views/work.js` | Work 頁：待批准的輪次、所有串（任務串＋對話）、一條任務串的聊天畫面與接續輸入框 |
 | `views/rooms.js` | 建立對話、聊天畫面（含 direct line）；列表在 Work |
 | `views/tasks.js` | 單一任務的詳情（含即時 log；認得 Claude、Codex、Antigravity 的事件流） |
