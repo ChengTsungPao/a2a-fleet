@@ -1,5 +1,5 @@
 // Map: every node this node knows about, and how they are connected.
-// Rows: cloud hubs on top, this node in the middle, the other machines below.
+// Rows: cloud hubs, this node, paired machines, then machines seen only through a peer.
 // Nodes reported only by a peer (one hop away) are drawn dashed.
 
 import { every, fill, h, meta, nodes, onLeave, pill, prefs, remoteHref } from "../lib.js";
@@ -41,17 +41,22 @@ function fit(text, max) {
 function fitLabels(root) {
   for (const g of root.querySelectorAll(".node")) {
     const w = Number(g.dataset.w), name = g.querySelector(".name"), kind = g.querySelector(".kind");
-    fit(name, w - 10 - kind.getComputedTextLength() - 8 - 26);
+    fit(name, w - 26 - 10 - (kind ? kind.getComputedTextLength() + 8 : 0));
     fit(g.querySelector(".sub"), w - 22);
   }
 }
 
-// Three bands; a band wraps onto more rows when the screen is narrow.
+// Four bands: cloud hubs, this node, paired machines, machines seen only through a peer.
+// Keeping one-hop machines in their own band means every line runs between bands, so its
+// label sits in the gap instead of under a box. Phones get two wide boxes per row.
 function layout(graph, width) {
-  const bw = width < 520 ? 132 : 168, bh = 62, gapX = 18, gapY = 54;
-  const perRow = Math.max(1, Math.floor((width + gapX) / (bw + gapX)));
+  const gapX = 16, gapY = 56, bh = 60;
+  const narrow = width < 560;
+  const bw = narrow ? Math.min(200, Math.floor((width - gapX) / 2)) : 188;
+  const perRow = narrow ? 2 : Math.max(1, Math.floor((width + gapX) / (bw + gapX)));
+  const rest = graph.nodes.filter((n) => n.kind !== "cloud" && !n.self);
   const bands = [graph.nodes.filter((n) => n.kind === "cloud"), graph.nodes.filter((n) => n.self),
-    graph.nodes.filter((n) => n.kind !== "cloud" && !n.self)];
+    rest.filter((n) => n.known), rest.filter((n) => !n.known)].filter((b) => b.length);
   const pos = new Map();
   let y = 8;
   for (const band of bands) {
@@ -64,6 +69,8 @@ function layout(graph, width) {
   }
   return { pos, height: y - gapY + 10 };
 }
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 function drawMap(list, width, selected, onSelect) {
   const graph = buildGraph(list);
@@ -89,14 +96,15 @@ function drawMap(list, width, selected, onSelect) {
   const boxes = graph.nodes.map((n) => {
     const p = pos.get(n.name);
     const state = n.placeholder ? "planned" : n.online === true ? "online" : n.online === false ? "offline" : "unknown";
-    const sub = n.placeholder ? "not open yet" : !n.known ? "seen through a peer" : n.online ? `${n.running}/${n.max_concurrent_tasks} running · ${n.agents.filter((a) => a.available).length} agents` : "offline";
+    const sub = n.placeholder ? "not open yet" : !n.known ? "seen through a peer" : n.online ? `${n.running ? `${n.running}/${n.max_concurrent_tasks} running` : "idle"} · ${plural(n.agents.filter((a) => a.available).length, "agent")}` : "offline";
+    const tag = n.self ? "you" : n.kind === "cloud" ? "cloud" : null;  // "edge" is the default and not worth the space
     const g = svg("g", { class: `node ${state}` + (n.name === selected ? " selected" : ""), transform: `translate(${p.x},${p.y})`,
       "data-name": n.name, "data-w": p.w, tabindex: n.placeholder ? null : 0, role: n.placeholder ? null : "button",
       "aria-pressed": n.placeholder ? null : String(n.name === selected), "aria-label": `${n.name}, ${n.self ? "this node, " : ""}${state}` },
       svg("rect", { width: p.w, height: p.h, rx: 10 }),
       svg("circle", { cx: 14, cy: 20, r: 5, class: "dot" }),
       svg("text", { x: 26, y: 25, class: "name" }, n.name),
-      svg("text", { x: p.w - 10, y: 24, "text-anchor": "end", class: "kind" }, n.self ? "you" : n.kind),
+      tag && svg("text", { x: p.w - 10, y: 24, "text-anchor": "end", class: "kind" }, tag),
       svg("text", { x: 12, y: 46, class: "sub" }, sub));
     if (!n.placeholder) {
       g.addEventListener("click", () => onSelect(n.name));
