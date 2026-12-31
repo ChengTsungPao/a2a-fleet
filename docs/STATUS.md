@@ -46,7 +46,7 @@
 | 手機原生 App、語音入口 | 未做 | API 已是穩定合約 |
 | 用量配額 | 完成（選用） | `pool/`、[POOL.md](POOL.md) |
 | 一張圖看到整個 A2A 有哪些節點 | 完成 | Map 分頁（`web/views/map.js`） |
-| 讓別人方便下載、安裝、使用 | 完成：Repo 已公開，第一個 release 是 v0.2.0；執行檔還沒有簽章 | `packaging/`、`install/`、[DISTRIBUTION.md](DISTRIBUTION.md) |
+| 讓別人方便下載、安裝、使用 | 完成：Repo 已公開，第一個 release 是 v0.2.0；Windows 安裝檔、背景圖示與更新從 v0.3.0 起；還沒有簽章 | `packaging/`、`install/`、[DISTRIBUTION.md](DISTRIBUTION.md) |
 | 掛到算力池出租給別人 | 只有設計與第一塊積木（配額） | [POOL.md](POOL.md)；需要雲端 |
 | 熱重載、速率限制 | 未做 | — |
 | 公開算力市集、金流 | 不做 | [ARCHITECTURE.md §8](../ARCHITECTURE.md#8-私有算力池) |
@@ -55,7 +55,7 @@
 
 環境：Windows 11；多數項目是同一台機器上的多個節點，跨機器的部分另外註明。
 
-- **自動化測試**：296 個（每個測試最多 120 秒），Linux、Windows、macOS 的 CI 都跑（Linux 另外以 Python 3.11 跑一次）；程式碼覆蓋率約 93%（沒涵蓋的主要是真的會動到作業系統的剪貼簿、截圖、媒體鍵、電源）。
+- **自動化測試**：316 個（每個測試最多 120 秒），Linux、Windows、macOS 的 CI 都跑（Linux 另外以 Python 3.11 跑一次）；程式碼覆蓋率約 93%（沒涵蓋的主要是真的會動到作業系統的剪貼簿、截圖、媒體鍵、電源）。
 - **安裝與配對**：
   - `install.ps1` 在隔離的位置完整跑過（安裝、`fleet setup` 偵測到真實的 ZeroTier 位址）。
   - 兩個節點綁在真實的 ZeroTier 位址上，`fleet discover` 掃描真實的 /24 子網找到彼此，`fleet pair` 以配對碼配對，之後互相 `fleet ask` 成功；重啟後配對仍在。

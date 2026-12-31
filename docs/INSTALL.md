@@ -79,6 +79,20 @@ fleet unpair laptop              # 取消配對（兩邊各做一次）
 
 配對碼是六位數、只能用一次、10 分鐘內有效、錯 5 次就失效。**目前配對只支援 ZeroTier 內網，不支援經雲端配對。**
 
+## Windows 安裝檔
+
+從 v0.3.0 起，[Releases](https://github.com/ChengTsungPao/a2a-fleet/releases/latest) 附有 `fleet-windows-x86_64-setup.exe`。下載後點兩下安裝，不需要系統管理員權限、git 或 Python。裝好後節點在背景執行，沒有視窗；工作列右下角的圖示按右鍵可以：
+
+- **Open**：開啟網頁（第一次啟動會自動開）
+- **Copy sign-in token**：複製登入網頁用的 admin token；它有完整權限，不要給別人
+- **Start at login**：登入 Windows 時自動啟動
+- **Check for updates**：檢查新版。每天也會自動檢查一次，有新版會通知，**按下 Install 才會安裝**；有任務在執行時不會安裝
+- **Quit**：停止節點並關閉
+
+`fleet` 指令也會加進 PATH（開新的 terminal 生效），配對與接 harness 的步驟同下。這種裝法不會問要不要安裝 ZeroTier，要連其他電腦請在網頁的 Settings 頁設定。移除：Windows 設定 → 應用程式；設定與紀錄（`%USERPROFILE%\.a2a-fleet`）和工作目錄會留著，不要了再自己刪。
+
+安裝檔**沒有程式碼簽章**：Windows 可能顯示「Windows 已保護您的電腦」（其他資訊 → 仍要執行），防毒軟體也可能擋下。已經從原始碼安裝的電腦不要再裝一份。
+
 ## 獨立執行檔
 
 不想裝 git 與 Python，可以用一個檔案的執行檔（`fleet` 與 `pc-remote` 都在裡面）：
@@ -97,7 +111,9 @@ curl -fsSL https://github.com/ChengTsungPao/a2a-fleet/releases/latest/download/g
 
 ## 升級
 
-先停止節點（Ctrl+C 或結束背景程序），再：
+用 Windows 安裝檔裝的：圖示右鍵選單 → Check for updates，或 `fleet upgrade`。用獨立執行檔裝的：macOS / Linux 執行 `fleet upgrade` 後重啟節點；Windows 先停止節點，再跑一次 `get.ps1`。
+
+從原始碼安裝的：先停止節點（Ctrl+C 或結束背景程序），再：
 
 ```bash
 # macOS / Linux

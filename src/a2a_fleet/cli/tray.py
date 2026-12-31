@@ -25,6 +25,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 CHECK_EVERY_S = 5
 UPDATE_EVERY_S = 24 * 3600
 LOG_LIMIT = 5_000_000
+PROGRAMS = {"fleet.exe", "fleet-tray.exe"}
 RUN_KEY, RUN_NAME = r"Software\Microsoft\Windows\CurrentVersion\Run", "a2a-fleet"
 
 
@@ -109,14 +110,15 @@ def kill_tree(pid: int) -> None:
 
 
 def stop_all(folder: Path) -> int:
-    """End every program running from `folder`, so the installer can replace or remove it.
+    """End the fleet programs running from `folder`, so the installer can replace or remove them.
+    The uninstaller runs from the same folder and must live.
     Only a node takes its children (running agents) along: the installer may be a child of the tray."""
     import psutil
 
     count = 0
     for p in psutil.process_iter(["pid", "exe", "cmdline"]):
         exe = p.info["exe"]
-        if p.pid == os.getpid() or not exe or Path(exe).parent != folder:
+        if p.pid == os.getpid() or not exe or Path(exe).parent != folder or Path(exe).name.lower() not in PROGRAMS:
             continue
         count += 1
         if "serve" in (p.info["cmdline"] or []):

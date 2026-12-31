@@ -29,6 +29,7 @@ CI（`.github/workflows/ci.yml`）在 Linux、Windows、macOS 上跑 lint 與全
 | `test_units.py` | adapter 解析、政策比對、記憶來源、狀態檔、探索、外掛 |
 | `test_plugins.py` | 外掛的 `setup(ctx)`：加路由、加請求條件、啟動與停止掛點、讀自己的設定表；沒有 `setup` 的外掛只註冊種類 |
 | `test_review_fixes.py` | 每個在 review 中找到的缺陷各一個回歸測試 |
+| `test_tray_and_updates.py` | Windows 背景圖示：設定、啟動、結束後重啟、停止節點；更新：版本比較、校驗碼不符就拒絕、有任務時不安裝、保留登入啟動的選擇 |
 | `test_repo_review.py` | 整個 repo review（2027-01-01）找到的缺陷，各一個回歸測試 |
 | `test_handoff.py` | 雲 → 地 → 雲的交接；地端離線時等待、回來後接續、逾時放棄 |
 | `test_architecture.py` | 讀每個 import，檢查分層方向；`pc_remote` 不依賴 fleet，fleet 只有 `app.py` 認得 `pc_remote` |
@@ -55,7 +56,7 @@ src/a2a_fleet/
 src/pc_remote/          電腦控制（獨立套件）
   web/                  PC Remote UI
 deploy/                 hub 的 Dockerfile、hub 與 uplink 設定範例
-packaging/ install/     獨立執行檔的建置、下載用安裝程式
+packaging/ install/     獨立執行檔與 Windows 安裝檔的建置、下載用安裝程式
 install.ps1 install.sh  安裝程式
 tests/
 docs/                   安裝、使用、設定、限制、完成度等文件；img/ 是畫面

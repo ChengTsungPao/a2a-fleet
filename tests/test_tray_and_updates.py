@@ -133,6 +133,26 @@ def test_the_node_is_set_up_started_kept_running_and_stopped(tmp_path, monkeypat
     assert not node.answers()
 
 
+def test_stopping_for_the_installer_spares_the_uninstaller_and_other_folders(tmp_path, monkeypatch):
+    import psutil
+
+    class Program:
+        def __init__(self, pid, exe):
+            self.pid, self.info, self.killed = pid, {"exe": str(exe), "cmdline": [str(exe)]}, False
+
+        def kill(self):
+            self.killed = True
+
+        def wait(self, timeout):
+            pass
+
+    running = [Program(-1, tmp_path / "fleet.exe"), Program(-2, tmp_path / "fleet-tray.exe"),
+               Program(-3, tmp_path / "unins000.exe"), Program(-4, tmp_path / "other" / "fleet.exe")]
+    monkeypatch.setattr(psutil, "process_iter", lambda attrs: running)
+    assert tray.stop_all(tmp_path) == 2
+    assert [p.killed for p in running] == [True, True, False, False]
+
+
 def test_a_program_without_a_console_starts(monkeypatch):
     monkeypatch.setattr(sys, "stdout", None)
     monkeypatch.setattr(sys, "stderr", None)
