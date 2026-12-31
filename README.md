@@ -627,7 +627,7 @@ gpu = ["nvidia-smi"]
 
 密鑰一律放環境變數，設定檔只寫變數名稱。修改設定後需重啟節點。
 
-personal-memory-hub 的串接**預設關閉**：沒有下面這段設定就完全不會連它；加上後也可以用 `enabled = false` 暫時關掉。要讓 `memory_ref` 指到它的 wiki 頁面（`mem://my_wiki/<頁面 id>`）：
+personal-memory-hub 的串接**預設關閉**：沒有下面這段設定就完全不會連它；加上後也可以用 `enabled = false` 暫時關掉。要讓 `memory_ref` 指到它的 wiki 頁面（`mem://My_Wiki/<頁面 id>`）：
 
 ```toml
 [[memory]]
