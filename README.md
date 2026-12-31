@@ -442,6 +442,7 @@ flowchart LR
 - **人可以插話**：在 UI 或用 `post_message` 加一則訊息，並可追加回合重新打開已結束的對話。
 - **結束條件**：有參與者在訊息結尾寫 `[[DONE]]`、達到 `max_turns`、被停止，或某一輪失敗。
 - **可中斷續跑**：每一步都存進 SQLite，每一輪帶冪等鍵。節點重啟後自動接續，不會重跑已完成的回合；參與者的節點離線時會等待（預設最多一小時）而不是失敗。
+- **同一台電腦也可以**：參與者可以全部在同一台（例如這台的 Claude 和 Codex 互相討論），不需要第二台電腦或 ZeroTier。在 Fleet 或 Map 選一台電腦按「Start a conversation here」，兩個參與者就會預先填成那台。某個 agent 的預設模型你的帳號不能用時，可在 `fleet.toml` 只替 fleet 指定模型，例如 `[agents.codex]` 加 `extra_args = ["-m", "<模型>"]`。
 - **誰先講**由 `strategy` 決定，目前有 `round_robin`，可註冊新的策略。
 
 ## 7. 限制與注意事項

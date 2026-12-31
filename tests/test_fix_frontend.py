@@ -90,3 +90,18 @@ def test_lib_helpers(tmp_path):
     assert out["eObj"] == "Request failed (500)"
     v4 = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
     assert v4.match(out["uuid"]) and v4.match(out["uuidFallback"])
+
+
+def test_hidden_wins_over_flex_containers():
+    """`.actions` is display:flex, so a finished conversation kept showing "Stop conversation"."""
+    css = (SRC / "a2a_fleet/web/style.css").read_text(encoding="utf-8")
+    assert "[hidden] { display: none !important; }" in css
+
+
+def test_a_conversation_can_be_started_on_one_machine():
+    """Fleet and Map link to the form with every participant preset to that machine."""
+    web = SRC / "a2a_fleet/web"
+    assert "#/rooms/new?node=" in (web / "lib.js").read_text(encoding="utf-8")
+    assert 'q.get("node")' in (web / "views/rooms.js").read_text(encoding="utf-8")
+    for name in ("fleet.js", "map.js"):
+        assert "talkHref(n)" in (web / "views" / name).read_text(encoding="utf-8")

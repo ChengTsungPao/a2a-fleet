@@ -55,7 +55,7 @@ function pageTitle(name, args, signedIn) {
   if (name === "rooms" && args.length) return args[0] === "new" ? "New conversation" : "Conversation";
   if (name === "tasks" && args.length) return "Task";
   if (name === "work" && args.length) return "Thread";
-  return { work: "Work", map: "Map", settings: "Settings", audit: "Audit log", new: "New task" }[name] || "";
+  return { work: "Work", fleet: "Fleet", map: "Map", settings: "Settings", audit: "Audit log", new: "New task" }[name] || "";
 }
 
 // After a route change, move focus to the new page's heading (or the page) so keyboard and
@@ -84,14 +84,22 @@ async function route() {
   // "New task", except where the page has its own box at the bottom (a chat, a thread) or is a form
   $(".fab").hidden = name === "new" || name === "settings" || ((name === "rooms" || name === "work") && args.length > 0);
 
+  // Only a page that takes a moment shows placeholders, so quick ones do not flash.
+  const loading = setTimeout(() => {
+    if (!isCurrent(gen)) return;
+    view.setAttribute("aria-busy", "true");
+    fill(view, h("h1", {}, title || "Loading…"), [1, 2, 3].map(() => h("div", { class: "skeleton" })));
+  }, 250);
   try {
     if (!session.me) session.me = await api("/me");
     const me = session.me;
     fill($("#whoami"), me.name === me.role ? me.name : `${me.name} · ${me.role}`, h("a", { href: "#/audit", class: "small" }, "Audit"),
       h("button", { class: "link", onclick: signOut }, "Sign out"));
-    const render = (...kids) => { if (isCurrent(gen)) fill(view, kids); };
+    const render = (...kids) => { clearTimeout(loading); if (isCurrent(gen)) { view.removeAttribute("aria-busy"); fill(view, kids); } };
     await (ROUTES[name] || work)(render, args, new URLSearchParams(query || ""));
   } catch (e) {
+    clearTimeout(loading);
+    if (isCurrent(gen)) view.removeAttribute("aria-busy");
     if (isCurrent(gen) && e.status !== 401) fill(view, h("div", { class: "banner bad" }, e.message));
   }
   if (isCurrent(gen)) focusPage(view);

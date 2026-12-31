@@ -1,7 +1,7 @@
 // Fleet: which machines exist, are they alive and busy, what they consumed,
 // and (for admins) pairing a new computer.
 
-import { api, can, every, fill, forgetNodes, guard, h, meta, nodes, pill, remoteHref, seconds, taskHref, toast } from "../lib.js";
+import { api, can, every, fill, forgetNodes, guard, h, meta, nodes, pill, remoteHref, seconds, talkHref, taskHref, toast } from "../lib.js";
 
 function remoteLink(n) {
   const href = remoteHref(n);
@@ -29,7 +29,8 @@ function nodeCard(n) {
     h("div", { class: "chips" },
       n.agents.map((a) => h("span", { class: "chip", title: a.kind }, a.name + (a.available ? "" : " (missing)"))),
       n.labels.filter((l) => l !== n.kind).map((l) => h("span", { class: "chip label" }, "#" + l))),
-    quickActions.length || remoteLink(n) ? h("div", { class: "chips" }, quickActions, remoteLink(n)) : null);
+    quickActions.length || remoteLink(n) || talkHref(n) ? h("div", { class: "chips" }, quickActions,
+      talkHref(n) ? h("a", { class: "chip linkchip", href: talkHref(n) }, "Start a conversation here") : null, remoteLink(n)) : null);
 }
 
 // Shown until a node with kind "cloud" joins the fleet.
@@ -41,8 +42,8 @@ const cloudPlaceholder = () => h("div", { class: "card dashed" },
 function usageTable(rows) {
   if (!rows.length) return h("div", { class: "card muted small" }, "No tasks in the last 7 days.");
   return h("div", { class: "card scroll" }, h("table", {},
-    h("tr", {}, ["Node", "Caller", "Agent", "Tasks", "Run time", "Cost"].map((t, i) => h("th", { class: i > 2 ? "num" : "" }, t))),
-    rows.map((u) => h("tr", {}, h("td", {}, u.node), h("td", {}, u.requester), h("td", {}, u.agent),
+    h("tr", {}, ["Agent", "Tasks", "Run time", "Cost"].map((t, i) => h("th", { class: i > 0 ? "num" : "" }, t))),
+    rows.map((u) => h("tr", {}, h("td", { style: "white-space:normal" }, u.agent, h("div", { class: "muted small" }, `${u.node} · by ${u.requester}`)),
       h("td", { class: "num" }, `${u.succeeded}/${u.tasks}`), h("td", { class: "num" }, seconds(u.run_seconds)),
       h("td", { class: "num" }, u.cost_usd ? "$" + u.cost_usd.toFixed(2) : "–")))));
 }
