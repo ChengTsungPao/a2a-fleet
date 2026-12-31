@@ -214,7 +214,8 @@ def cmd_decide(a: argparse.Namespace) -> None:
 def main(argv: list[str] | None = None) -> None:
     if sys.platform == "win32":
         for s in (sys.stdout, sys.stderr):
-            s.reconfigure(encoding="utf-8", errors="replace")
+            if s:  # a program without a console has none
+                s.reconfigure(encoding="utf-8", errors="replace")
     p = argparse.ArgumentParser(prog="fleet", description="Governed agent delegation across your machines.")
     p.add_argument("--config", help="path to fleet.toml (default: $FLEET_CONFIG or ~/.a2a-fleet/fleet.toml)")
     p.add_argument("--url", help="node URL for client commands (default: $FLEET_URL)")
@@ -296,9 +297,10 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("-f", "--follow", action="store_true")
     s.set_defaults(fn=cmd_log)
 
-    from . import setup  # onboarding commands live in their own module
+    from . import setup, tray  # onboarding commands and the Windows icon live in their own modules
 
     setup.register(sub)
+    tray.register(sub)
     a = p.parse_args(argv)
     a.fn(a)
 
