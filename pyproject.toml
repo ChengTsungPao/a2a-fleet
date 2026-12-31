@@ -2,6 +2,8 @@
 name = "a2a-fleet"
 version = "0.2.0"
 description = "Governed agent-to-agent delegation across your own machines (MCP + REST + mobile PWA)."
+license = "MIT"
+license-files = ["LICENSE"]
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
