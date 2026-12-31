@@ -787,3 +787,7 @@ docs/img/
 ARCHITECTURE.md         架構與設計
 AGENTS.md               協作規則（CLAUDE.md 指向這裡）
 ```
+
+## 授權
+
+[MIT](LICENSE)
