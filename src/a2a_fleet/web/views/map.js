@@ -2,7 +2,7 @@
 // Rows: cloud hubs, this node, paired machines, then machines seen only through a peer.
 // Nodes reported only by a peer (one hop away) are drawn dashed.
 
-import { every, fill, h, meta, nodes, onLeave, pill, prefs, remoteHref, talkHref } from "../lib.js";
+import { agentClass, agentMark, avatar, every, fill, h, meta, nodes, onLeave, pill, prefs, remoteHref, talkHref } from "../lib.js";
 
 const NS = "http://www.w3.org/2000/svg";
 function svg(tag, attrs = {}, ...kids) {
@@ -50,9 +50,9 @@ function fitLabels(root) {
 // Keeping one-hop machines in their own band means every line runs between bands, so its
 // label sits in the gap instead of under a box. Phones get two wide boxes per row.
 function layout(graph, width) {
-  const gapX = 16, gapY = 56, bh = 60;
+  const gapX = 16, gapY = 60, bh = 92;
   const narrow = width < 560;
-  const bw = narrow ? Math.min(200, Math.floor((width - gapX) / 2)) : 188;
+  const bw = narrow ? Math.floor((width - gapX) / 2) : 220;
   const perRow = narrow ? 2 : Math.max(1, Math.floor((width + gapX) / (bw + gapX)));
   const rest = graph.nodes.filter((n) => n.kind !== "cloud" && !n.self);
   const bands = [graph.nodes.filter((n) => n.kind === "cloud"), graph.nodes.filter((n) => n.self),
@@ -101,11 +101,13 @@ function drawMap(list, width, selected, onSelect) {
     const g = svg("g", { class: `node ${state}` + (n.name === selected ? " selected" : ""), transform: `translate(${p.x},${p.y})`,
       "data-name": n.name, "data-w": p.w, tabindex: n.placeholder ? null : 0, role: n.placeholder ? null : "button",
       "aria-pressed": n.placeholder ? null : String(n.name === selected), "aria-label": `${n.name}, ${n.self ? "this node, " : ""}${state}` },
-      svg("rect", { width: p.w, height: p.h, rx: 10 }),
-      svg("circle", { cx: 14, cy: 20, r: 5, class: "dot" }),
+      svg("rect", { width: p.w, height: p.h, rx: 14 }),
+      svg("circle", { cx: 16, cy: 20, r: 4.5, class: "dot" }),
       svg("text", { x: 26, y: 25, class: "name" }, n.name),
       tag && svg("text", { x: p.w - 10, y: 24, "text-anchor": "end", class: "kind" }, tag),
-      svg("text", { x: 12, y: 46, class: "sub" }, sub));
+      svg("text", { x: 12, y: 44, class: "sub" }, sub),
+      (n.agents || []).filter((a) => a.available).slice(0, 5).map((a, i) => svg("g", { class: "mark " + agentClass(a.name), transform: `translate(${24 + i * 30},68)` },
+        svg("circle", { r: 12 }), svg("text", { y: 3.5, "text-anchor": "middle" }, agentMark(a.name)))));
     if (!n.placeholder) {
       g.addEventListener("click", () => onSelect(n.name));
       g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(n.name); } });
@@ -127,12 +129,12 @@ function details(n, graph) {
       h("span", {}, h("span", { class: "pill kind" }, n.kind), " ", pill(n.online ? "online" : "offline"))),
     n.online ? [
       meta(`${n.platform} · ${n.hostname}`, `${n.running}/${n.max_concurrent_tasks} running`, `${n.queued} queued`, n.pending_approval ? `${n.pending_approval} awaiting approval` : null),
-      h("div", { class: "chips" }, n.agents.map((a) => h("span", { class: "chip" }, a.name + (a.available ? "" : " (missing)"))),
+      h("div", { class: "chips" }, n.agents.map((a) => h("span", { class: "agent-tag" + (a.available ? "" : " off") }, avatar(a.name), a.name + (a.available ? "" : " (missing)"))),
         n.labels.filter((l) => l !== n.kind).map((l) => h("span", { class: "chip label" }, "#" + l))),
       meta("Connected to: " + (linked.join(", ") || "nothing yet")),
       h("div", { class: "actions" },
-        h("button", { onclick: () => { prefs.set("w.node", n.name); location.hash = "#/work"; } }, "Work on this node"),
-        talkHref(n) ? h("a", { class: "btn", href: talkHref(n) }, "Start a conversation here") : null,
+        h("button", { onclick: () => { prefs.set("w.node", n.name); location.hash = "#/work"; } }, "Show its work"),
+        talkHref(n) ? h("a", { class: "btn", href: talkHref(n) }, "New conversation") : null,
         remoteHref(n) ? h("a", { class: "btn", href: remoteHref(n) }, "Control this PC") : null),
     ] : meta(n.error || "unreachable"));
 }
@@ -167,10 +169,10 @@ export async function view(render) {
   };
   render(h("h1", {}, "Map"),
     h("p", { class: "muted small" }, "Every node this one knows about. Solid lines are direct connections; dashed lines go through a hub or a reverse link."),
-    box,
+    h("div", { class: "mapgrid" }, h("div", { class: "mapcard" }, box,
     h("div", { class: "maplegend small muted" }, h("span", { class: "lg online" }, "online"), h("span", { class: "lg offline" }, "offline"),
-      h("span", { class: "lg unknown" }, "seen through a peer"), h("span", { class: "lg planned" }, "not set up")),
-    panel);
+      h("span", { class: "lg unknown" }, "seen through a peer"), h("span", { class: "lg planned" }, "not set up"))),
+    panel));
   await draw();
   const resize = new ResizeObserver(() => { if (Math.abs((box.clientWidth || 0) - lastWidth) > 24) paint(); });
   resize.observe(box);

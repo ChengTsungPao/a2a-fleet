@@ -316,7 +316,7 @@ def test_memory_hub_provider_reads_a_wiki_page(monkeypatch):
     def fake_post(url, json=None, headers=None, timeout=None):
         calls.append((url, json, headers))
         if url.endswith("/v3/wiki/list"):
-            data = {"items": [{"wiki_id": "wiki-abc", "name": "Jack_Notion"}]}
+            data = {"items": [{"wiki_id": "wiki-abc", "name": "my_wiki"}]}
         elif json["refs"] == ["comparisons/codegraph-vs-graphify-比較"]:
             data = {"items": [{"ref": json["refs"][0], "content": "# 比較：codegraph 常駐"}]}
         else:
@@ -326,7 +326,7 @@ def test_memory_hub_provider_reads_a_wiki_page(monkeypatch):
     monkeypatch.setattr(memory.httpx, "post", fake_post)
     resolver = memory.MemoryResolver([MemoryProviderConfig(
         namespace="*", kind="memory-hub", url="http://hub:8424/", options={"team_id": "team-1", "user_id": "usr-1"})])
-    resolver.validate(["mem://Jack_Notion/comparisons/codegraph-vs-graphify-比較"])  # non-ASCII page names are valid
+    resolver.validate(["mem://my_wiki/comparisons/codegraph-vs-graphify-比較"])  # non-ASCII page names are valid
     assert resolver.resolve("mem://jack_notion/comparisons/codegraph-vs-graphify-比較") == "# 比較：codegraph 常駐"
     url, body, headers = calls[-1]
     assert url == "http://hub:8424/v3/wiki/page/read" and body["wiki_id"] == "wiki-abc"
@@ -336,11 +336,11 @@ def test_memory_hub_provider_reads_a_wiki_page(monkeypatch):
     with pytest.raises(memory.MemoryError_, match="no wiki 'Other'"):
         resolver.resolve("mem://Other/page")
     with pytest.raises(memory.MemoryError_, match="memory not found"):
-        resolver.resolve("mem://Jack_Notion/missing-page")
+        resolver.resolve("mem://my_wiki/missing-page")
 
     def refused(url, **kw):
         return httpx.Response(401, json={"code": 401, "message": "unauthorized"}, request=httpx.Request("POST", url))
 
     monkeypatch.setattr(memory.httpx, "post", refused)
     with pytest.raises(memory.MemoryError_, match="unauthorized"):
-        resolver.resolve("mem://Jack_Notion/x")
+        resolver.resolve("mem://my_wiki/x")

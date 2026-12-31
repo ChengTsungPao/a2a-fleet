@@ -85,9 +85,11 @@ flowchart TB
 
 **電腦**
 
+（畫面中的電腦名稱、對話與數字都是示範資料。）
+
 ![Fleet 頁：節點、雲端佔位、配對碼、用量](docs/img/desktop-fleet.png)
 
-![三個不同 harness 在兩台機器上的討論](docs/img/desktop-room.png)
+![兩個不同 harness 在兩台機器上的討論](docs/img/desktop-room.png)
 
 ![任務詳情：左邊結果、右邊 log](docs/img/desktop-task.png)
 
@@ -442,7 +444,7 @@ flowchart LR
 - **人可以插話**：在 UI 或用 `post_message` 加一則訊息，並可追加回合重新打開已結束的對話。
 - **結束條件**：有參與者在訊息結尾寫 `[[DONE]]`、達到 `max_turns`、被停止，或某一輪失敗。
 - **可中斷續跑**：每一步都存進 SQLite，每一輪帶冪等鍵。節點重啟後自動接續，不會重跑已完成的回合；參與者的節點離線時會等待（預設最多一小時）而不是失敗。
-- **同一台電腦也可以**：參與者可以全部在同一台（例如這台的 Claude 和 Codex 互相討論），不需要第二台電腦或 ZeroTier。在 Fleet 或 Map 選一台電腦按「Start a conversation here」，兩個參與者就會預先填成那台。某個 agent 的預設模型你的帳號不能用時，可在 `fleet.toml` 只替 fleet 指定模型，例如 `[agents.codex]` 加 `extra_args = ["-m", "<模型>"]`。
+- **同一台電腦也可以**：參與者可以全部在同一台（例如這台的 Claude 和 Codex 互相討論），不需要第二台電腦或 ZeroTier。在 Fleet 按那台的「Start a conversation here」（或在 Map 選那台再按「New conversation」），兩個參與者就會預先填成那台。某個 agent 的預設模型你的帳號不能用時，可在 `fleet.toml` 只替 fleet 指定模型，例如 `[agents.codex]` 加 `extra_args = ["-m", "<模型>"]`。
 - **誰先講**由 `strategy` 決定，目前有 `round_robin`，可註冊新的策略。
 
 ## 7. 限制與注意事項
@@ -625,7 +627,7 @@ gpu = ["nvidia-smi"]
 
 密鑰一律放環境變數，設定檔只寫變數名稱。修改設定後需重啟節點。
 
-personal-memory-hub 的串接**預設關閉**：沒有下面這段設定就完全不會連它；加上後也可以用 `enabled = false` 暫時關掉。要讓 `memory_ref` 指到它的 wiki 頁面（`mem://Jack_Notion/<頁面 id>`）：
+personal-memory-hub 的串接**預設關閉**：沒有下面這段設定就完全不會連它；加上後也可以用 `enabled = false` 暫時關掉。要讓 `memory_ref` 指到它的 wiki 頁面（`mem://my_wiki/<頁面 id>`）：
 
 ```toml
 [[memory]]

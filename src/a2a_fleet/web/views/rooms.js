@@ -1,7 +1,7 @@
 // Rooms: conversations between agents, possibly on different machines and
 // different harnesses. Start one, and a chat view a human can join (they are listed in Work).
 
-import { ago, api, can, chatAgents, confirmButton, every, fill, guard, h, meta, onlineNodes, option, pill, spoken, submitOnCtrlEnter, toast } from "../lib.js";
+import { agentClass, ago, api, avatar, can, chatAgents, confirmButton, every, fill, guard, h, meta, onlineNodes, option, pill, spoken, submitOnCtrlEnter, toast } from "../lib.js";
 
 const who = (p, host) => `${p.agent} on ${p.node || host}`;
 // Speakers who are not participants: "human:<token>" (this UI, the CLI) or
@@ -101,11 +101,12 @@ async function roomView(render, id) {
   const bubble = (m, c) => {
     const out = outside(m.author);
     const p = c.participants.find((x) => x.name === m.author);
-    return h("div", { class: "bubble " + (out ? "human" : "p" + (c.participants.indexOf(p) % 4)) },
+    const el = h("div", { class: "bubble " + (out ? "human" : agentClass(p?.agent || "")) },
       h("div", { class: "by" }, h("b", {}, out ? `${out.name} (${out.kind === "agent" ? "harness" : "person"})` : m.author),
         p ? h("span", { class: "muted" }, " · " + who({ ...p, node: m.node || p.node }, c.host_node)) : null,
         m.task_id ? h("a", { href: `#/tasks/${m.task_id}/${encodeURIComponent(m.node || c.host_node)}`, class: "muted" }, "log") : null),
       h("div", { class: "summary" }, spoken(m.text)));
+    return out ? el : h("div", { class: "msg" }, avatar(p?.agent || m.author), el);
   };
 
   const draw = async () => {
@@ -121,7 +122,7 @@ async function roomView(render, id) {
       h("div", { class: "row" }, h("a", { href: "#/work", class: "small back" }, "← Work"), pill(c.status)),
       h("div", { class: "card", style: "margin-top:10px" }, h("div", { class: "summary clamp-long" }, c.topic),
         meta(direct ? "direct line" : `turn ${c.turn}/${c.max_turns}`, `by ${c.requester}`, ago(c.created_at)),
-        h("div", { class: "chips" }, c.participants.map((p, i) => h("span", { class: "chip p" + (i % 4) }, `${p.name} · ${who(p, c.host_node)}`))))); }
+        h("div", { class: "chips" }, c.participants.map((p) => h("span", { class: "agent-tag" }, avatar(p.agent), p.name === p.agent ? who(p, c.host_node) : `${p.name} · ${who(p, c.host_node)}`))))); }
     if (grew) {
       fill(thread, c.messages.map((m) => bubble(m, c)));
       shown = c.messages.length;

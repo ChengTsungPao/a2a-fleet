@@ -2,7 +2,7 @@
 // tasks that resume it), a task on its own, or a conversation between agents (a room or a
 // direct line). Turns that wait for an approval are listed first, decidable in one tap.
 
-import { ACTIVE, ago, api, can, confirmButton, cost, dur, every, fill, forgetNodes, guard, h, hasArmed, meta, nodes,
+import { ACTIVE, ago, api, avatar, can, confirmButton, cost, dur, every, fill, forgetNodes, guard, h, hasArmed, meta, nodes,
          onlineNodes, option, pill, prefs, spoken, submitOnCtrlEnter, taskHref, tasksAcross, toast } from "../lib.js";
 
 const FILTERS = [["all", "All"], ["running", "Running"], ["done", "Finished"]];
@@ -45,22 +45,36 @@ async function rows(node) {
   const fromThreads = threads.map((t) => ({
     href: threadHref(t.node, t.key), title: t.title, at: t.last_at, preview: t.last_summary,
     status: t.in_use ? "running" : t.last_status, running: t.in_use || t.pending_approval.length > 0,
-    who: [`${t.agent} on ${t.node}`], count: t.turns, unit: "turn", kind: t.session_id ? null : "single task" }));
+    agents: [t.agent], where: [t.node], count: t.turns, unit: "turn", kind: t.session_id ? null : "single task" }));
   const fromConvs = convs.filter((c) => !node || c.participants.some((p) => (p.node || c.host_node) === node)).map((c) => ({
-    href: `#/rooms/${c.id}`, title: c.topic, at: c.last_message?.ts || c.created_at,
-    preview: c.last_message ? `${c.last_message.author}: ${spoken(c.last_message.text)}` : "",
+    href: `#/rooms/${c.id}`, title: c.kind === "direct" ? c.participants[0].agent : c.topic, at: c.last_message?.ts || c.created_at,
+    preview: c.last_message ? (c.kind === "direct" ? "" : `${c.last_message.author}: `) + spoken(c.last_message.text) : "",
     status: c.status, running: c.status === "running",
-    who: c.participants.map((p) => `${p.agent} on ${p.node || c.host_node}`), count: c.message_count, unit: "message",
+    agents: c.participants.map((p) => p.agent), where: [...new Set(c.participants.map((p) => p.node || c.host_node))], count: c.message_count, unit: "message",
     kind: c.kind === "direct" ? "direct line" : "room" }));
   return { list: [...fromThreads, ...fromConvs].sort((a, b) => b.at - a.at), missed: missed.sort() };
 }
 
 function rowCard(r) {
-  return h("a", { class: "card", href: r.href },
-    h("div", { class: "row" }, h("span", { class: "title clamp", style: "flex:1 1 200px" }, r.title || "(no instruction)"), pill(r.status)),
-    h("div", { class: "chips" }, r.kind ? h("span", { class: "chip label" }, r.kind) : null, r.who.map((w) => h("span", { class: "chip" }, w))),
-    meta(`${r.count} ${r.unit}${r.count === 1 ? "" : "s"}`, ago(r.at)),
-    r.preview ? h("div", { class: "small muted clamp", style: "margin-top:6px" }, r.preview) : null);
+  const agents = [...new Set(r.agents)];
+  // Finished is the normal case, so only the other states get a badge.
+  const settled = r.status === "succeeded" || r.status === "completed";
+  return h("a", { class: "item", href: r.href },
+    h("span", { class: "avatars" + (agents.length > 1 ? " many" : "") }, agents.slice(0, 2).map(avatar)),
+    h("span", { class: "item-body" },
+      h("span", { class: "item-top" }, h("span", { class: "title ellipsis" }, r.title || "(no instruction)"), h("span", { class: "when" }, ago(r.at))),
+      r.preview ? h("span", { class: "preview" }, r.preview) : null,
+      h("span", { class: "item-meta" }, settled ? null : pill(r.status),
+        h("span", {}, `${agents.join(" + ")} on ${r.where.join(", ")}`), h("span", {}, `${r.count} ${r.unit}${r.count === 1 ? "" : "s"}`),
+        r.kind ? h("span", {}, r.kind) : null)));
+}
+
+// Rows under "Today", "Yesterday" and "Earlier", like an inbox.
+function byDay(list) {
+  const midnight = new Date().setHours(0, 0, 0, 0) / 1000;
+  const label = (r) => (r.at >= midnight ? "Today" : r.at >= midnight - 86400 ? "Yesterday" : "Earlier");
+  return ["Today", "Yesterday", "Earlier"].map((d) => [d, list.filter((r) => label(r) === d)]).filter(([, rows]) => rows.length)
+    .map(([d, rows]) => [h("h2", {}, d), h("div", { class: "list" }, rows.map(rowCard))]);
 }
 
 async function listView(render) {
@@ -70,7 +84,7 @@ async function listView(render) {
   nodeSel.value = prefs.get("w.node");
   let filter = prefs.get("w.filter", "all"), lastKey = null;
   const seg = h("div", { class: "seg", role: "group", "aria-label": "Show" });
-  const needs = h("div"), note = h("div"), out = h("div", { class: "cards" });
+  const needs = h("div"), note = h("div"), out = h("div");
   const draw = async (force) => {
     const [pending, all] = await Promise.all([tasksAcross(nodeSel.value, "pending_approval"), rows(nodeSel.value)]);
     // "Running" is everything not finished: working, queued, or waiting for an approval
@@ -83,14 +97,13 @@ async function listView(render) {
     fill(note, all.missed.length ? h("div", { class: "banner warn" },
       `${all.missed.join(", ")} runs an older fleet, so its threads are not listed here. Update it (run the install script there again) and restart it.`) : null);
     fill(needs, pending.length ? [h("h2", {}, `Needs you (${pending.length})`), h("div", { class: "cards" }, pending.map((t) => approvalCard(t, () => draw(true))))] : null);
-    fill(out, shown.length ? shown.map(rowCard)
+    fill(out, shown.length ? byDay(shown)
       : h("div", { class: "empty" }, filter === "all" ? "Nothing yet. Tap “New task” to give an agent some work." : "Nothing here."));
   };
   nodeSel.onchange = guard(() => { prefs.set("w.node", nodeSel.value); return draw(true); });
-  render(h("h1", {}, "Work"),
-    h("div", { class: "toolbar" }, seg, nodeSel,
-      can("run") ? h("a", { class: "btn", href: "#/rooms/new" }, "New conversation") : null), needs,
-    h("h2", {}, "Threads"), note, out);
+  render(h("div", { class: "pagehead" }, h("h1", {}, "Work"),
+      can("run") ? h("a", { class: "btn", href: "#/rooms/new" }, "New conversation") : null),
+    h("div", { class: "toolbar" }, seg, nodeSel), needs, note, out);
   await draw(true);
   every(5000, draw);
 }
@@ -101,7 +114,7 @@ function turn(t, redraw) {
   const act = (path, body, done) => guard(async () => { await api(`/tasks/${t.id}/${path}`, { method: "POST", params: { node: t.node }, body }); toast(done); await redraw(); });
   return [
     h("div", { class: "bubble human" }, h("div", { class: "by" }, h("b", {}, t.requester)), h("div", { class: "summary" }, t.packet.instruction)),
-    h("div", { class: "bubble p0" },
+    h("div", { class: "msg" }, avatar(t.packet.agent), h("div", { class: "bubble" },
       h("div", { class: "by" }, h("b", {}, t.packet.agent), h("span", { class: "muted" }, "on " + t.node), pill(t.status)),
       t.summary ? h("div", { class: "summary" }, t.summary) : null,
       t.error ? h("div", { class: "banner bad" }, t.error) : null,
@@ -112,7 +125,7 @@ function turn(t, redraw) {
         t.status === "pending_approval" && can("approve") ? [
           h("button", { class: "chip", onclick: decide(t, "approve", redraw) }, "Approve"),
           confirmButton("Reject", "chip", decide(t, "reject", redraw))] : null,
-        active && can("run") ? confirmButton("Cancel", "chip", act("cancel", null, "Cancel requested")) : null)),
+        active && can("run") ? confirmButton("Cancel", "chip", act("cancel", null, "Cancel requested")) : null))),
   ];
 }
 

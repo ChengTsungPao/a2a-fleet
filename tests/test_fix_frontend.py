@@ -105,3 +105,12 @@ def test_a_conversation_can_be_started_on_one_machine():
     assert 'q.get("node")' in (web / "views/rooms.js").read_text(encoding="utf-8")
     for name in ("fleet.js", "map.js"):
         assert "talkHref(n)" in (web / "views" / name).read_text(encoding="utf-8")
+
+
+def test_every_agent_mark_has_a_colour():
+    """An avatar without its colour token would be drawn invisible."""
+    css = (SRC / "a2a_fleet/web/style.css").read_text(encoding="utf-8")
+    marks = re.search(r"AGENT_MARK = \{(.*?)\}", (SRC / "a2a_fleet/web/lib.js").read_text(encoding="utf-8")).group(1)
+    for name in [*re.findall(r"(\w+):", marks), "other"]:
+        assert f".a-{name} {{ --a: var(--{name}); }}" in css
+        assert css.count(f"--{name}: #") == 2  # light and dark

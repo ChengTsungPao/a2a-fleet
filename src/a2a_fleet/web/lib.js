@@ -28,6 +28,11 @@ export const meta = (...items) => h("div", { class: "meta" }, clean(items).map((
 export const pill = (status) => h("span", { class: "pill " + status }, String(status).replaceAll("_", " "));
 // Agents end a conversation with this marker; people do not need to see it.
 export const spoken = (text) => String(text).replace(/\s*\[\[DONE\]\]\s*$/, "");
+// Each agent keeps one colour and two letters everywhere, so it is recognised before its name is read.
+const AGENT_MARK = { claude: "Cl", codex: "Cx", antigravity: "Ag" };
+export const agentMark = (name) => AGENT_MARK[name] || String(name).slice(0, 2);
+export const agentClass = (name) => "a-" + (AGENT_MARK[name] ? name : "other");
+export const avatar = (name) => h("span", { class: "avatar " + agentClass(name), "aria-hidden": "true" }, agentMark(name));
 export const option = (value, label = value) => h("option", { value }, label);
 
 // ---- per-browser preferences (token, last choices, drafts) ----
