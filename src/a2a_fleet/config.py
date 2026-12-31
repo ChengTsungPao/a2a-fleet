@@ -6,6 +6,7 @@ provisioned by copying one file and setting a few environment variables.
 """
 from __future__ import annotations
 
+import json
 import os
 import tomllib
 from pathlib import Path
@@ -118,7 +119,7 @@ class CloudConfig(BaseModel):
 
     provider: str = "aws"
     region: str | None = None
-    tier: int = 1  # see README: deployment tiers
+    tier: int = 1  # see ARCHITECTURE.md §7.4: deployment tiers
 
 
 class Quota(BaseModel):
@@ -226,11 +227,11 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
 
 def toml_str(s: str) -> str:
     """Quote a string as a TOML basic string."""
-    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return json.dumps(s, ensure_ascii=False).replace("\x7f", "\\u007f")  # TOML's escapes are JSON's, plus DEL
 
 
 INIT_TEMPLATE = """\
-# a2a-fleet node configuration. See README.md for every option.
+# a2a-fleet node configuration. See docs/CONFIG.md for every option.
 node_name = {node_name}
 # Bind to your overlay (ZeroTier / Tailscale) IP, never 0.0.0.0.
 bind_host = {bind_host}

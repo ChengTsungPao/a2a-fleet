@@ -314,8 +314,17 @@ def autostart_plan(config: Path) -> tuple[list[list[str]], Path | None, str | No
     """How to start `fleet serve` at login on this OS: commands to run, and a file to write."""
     exe, cfg = _fleet_command(), str(config)
     if sys.platform == "win32":
-        return [["schtasks", "/Create", "/F", "/TN", "a2a-fleet", "/SC", "ONLOGON", "/RL", "LIMITED",
-                 "/TR", f'"{exe}" --config "{cfg}" serve']], None, None
+        def q(s: str) -> str:
+            return "'" + s.replace("'", "''") + "'"
+
+        run = f'--config "{cfg}" serve'
+        # Not `schtasks`: its log-on tasks need administrator rights and are ended after 72 hours.
+        return [["powershell", "-NoProfile", "-Command",
+                 "$ErrorActionPreference = 'Stop'; Register-ScheduledTask -TaskName a2a-fleet -Force "
+                 f"-Action (New-ScheduledTaskAction -Execute {q(exe)} -Argument {q(run)}) "
+                 '-Trigger (New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\\$env:USERNAME") '
+                 "-Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) "
+                 "-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries) | Out-Null"]], None, None
     if sys.platform == "darwin":
         plist = Path.home() / "Library/LaunchAgents/dev.a2a-fleet.plist"
         body = ('<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>'

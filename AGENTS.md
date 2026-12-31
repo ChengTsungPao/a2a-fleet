@@ -1,6 +1,6 @@
 # AGENTS.md
 
-給在這個 repo 裡工作的 AI agent（Claude Code、Codex、Antigravity…）與人。使用說明在 [README.md](README.md)，設計在 [ARCHITECTURE.md](ARCHITECTURE.md)。
+給在這個 repo 裡工作的 AI agent（Claude Code、Codex、Antigravity…）與人。簡介在 [README.md](README.md)（保持簡短，細節放 `docs/`），設計在 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 ## 這是什麼
 
@@ -56,11 +56,11 @@ tests/  deploy/  docs/img/  install.ps1  install.sh
 
 - **測試與 lint 全綠**。新功能要有測試；修 bug 先寫會失敗的測試。CI 在 Linux、Windows、macOS 都跑，三邊都要過。
 - **三份文件一起更新**，內容要一致：
-  1. `README.md`：使用方式、限制與注意事項、需求對照、驗證範圍。
+  1. `README.md` 只放簡介與快速開始；細節放 `docs/`：安裝 `INSTALL.md`、使用 `USAGE.md`、設定 `CONFIG.md`、限制 `LIMITS.md`、需求對照與驗證範圍 `STATUS.md`。
   2. `ARCHITECTURE.md`：功能地圖、流程圖、模組、設計決定。
   3. 設計總整理的 HTML artifact：<https://claude.ai/artifact/DAgySCHfDoUGdfZTBVvtC6> 的「實作 a2a-fleet」分頁。
-- **限制要寫出來**。新功能有什麼做不到、什麼情況會失敗，寫進 README 的「限制與注意事項」。
-- **驗證範圍要誠實**。README 第 9 節分「已驗證」與「尚未驗證」；只用替身測過的，就寫只用替身測過。
+- **限制要寫出來**。新功能有什麼做不到、什麼情況會失敗，寫進 `docs/LIMITS.md`。
+- **驗證範圍要誠實**。`docs/STATUS.md` 分「已驗證」與「尚未驗證」；只用替身測過的，就寫只用替身測過。
 - **介面同時支援電腦與手機**。改 UI 要在兩種寬度（約 1440px 與 390px）都看過。
 - **流程圖要能讓第一次看的人看懂有哪些功能**。新增一塊功能時更新功能地圖。
 
@@ -82,4 +82,4 @@ tests/  deploy/  docs/img/  install.ps1  install.sh
 
 ## 目前的狀態與下一步
 
-以 README 第 9 節（需求對照與驗證範圍）與第 10 節（路線圖）為準。最重要的未完成項目：兩台實體機器的實測、AWS 上建立 hub、聊天機器人對真實平台的測試。
+以 `docs/STATUS.md`（需求對照、驗證範圍、路線圖）為準。最重要的未完成項目：第一個 release、AWS 上建立 hub、聊天機器人對真實平台的測試。

@@ -152,15 +152,14 @@ class ConversationManager:
 
     @staticmethod
     def _require_owner(conv: Conversation, caller: Principal) -> None:
-        """Turns run as the requester, so only the requester (or an admin) may add to them."""
+        """Turns run as the requester, so only the requester (or an admin) may add to or stop them."""
         if originator(conv.requester) != originator(caller.name) and "admin" not in caller.scopes:
-            raise PermissionError("only the requester or an admin can post to this conversation")
+            raise PermissionError("only the requester or an admin can change this conversation")
 
     def stop(self, conv_id: str, caller: Principal) -> Conversation:
         caller.require("run")
         conv = self._load(conv_id)
-        if conv.requester != caller.name and "admin" not in caller.scopes:
-            raise PermissionError("only the requester or an admin can stop this conversation")
+        self._require_owner(conv, caller)
         if conv.status != ACTIVE:
             raise Conflict(f"conversation is already '{conv.status}'")
         self._end(conv, ConversationStatus.STOPPED, f"stopped by {caller.name}")

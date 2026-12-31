@@ -8,7 +8,8 @@ function remoteLink(n) {
   return href ? h("a", { class: "chip linkchip", href }, "Control this PC →") : null;
 }
 
-function nodeCard(n) {
+// `idle`: agents whose CLI is on that computer but which it does not offer. They were invisible here.
+function nodeCard(n, idle = []) {
   if (!n.online) {
     return h("div", { class: "card" },
       h("div", { class: "row" }, h("span", { class: "title" }, n.name), pill("offline")),
@@ -28,6 +29,8 @@ function nodeCard(n) {
     h("div", { class: "chips" },
       n.agents.map((a) => h("span", { class: "agent-tag" + (a.available ? "" : " off"), title: a.kind }, avatar(a.name), a.name + (a.available ? "" : " (missing)"))),
       n.labels.filter((l) => l !== n.kind).map((l) => h("span", { class: "chip label" }, "#" + l))),
+    idle.length ? h("p", { class: "small muted", style: "margin:8px 0 0" }, `Installed but not used here: ${idle.join(", ")}. `,
+      h("a", { href: "#/settings" }, "Turn on in Settings →")) : null,
     quickActions.length || remoteLink(n) || talkHref(n) ? h("div", { class: "chips" }, quickActions,
       talkHref(n) ? h("a", { class: "chip linkchip", href: talkHref(n) }, "Start a conversation here") : null, remoteLink(n)) : null);
 }
@@ -131,13 +134,19 @@ function pairingCard(onPaired) {
 
 export async function view(render) {
   const pairing = can("admin") ? pairingCard(() => draw()) : null;
+  const idle = {};  // node name -> agent kinds; asked once per visit, since it changes only in Settings
+  const findIdle = async (list) => Promise.all(list.filter((n) => n.online && !idle[n.name]).map(async (n) => {
+    const s = await api("/settings", { params: { node: n.name } }).catch(() => null);  // an older fleet has no /settings
+    idle[n.name] = (s?.agents || []).filter((a) => a.installed && !a.configured).map((a) => a.kind);
+  }));
   const draw = async () => {
     const list = await nodes(true);
+    await findIdle(list);
     const usage = (await Promise.all(list.filter((n) => n.online).map((n) =>
       api("/usage", { params: { node: n.name } }).then((rows) => rows.map((r) => ({ ...r, node: n.name }))).catch(() => [])))).flat();
     render(h("h1", {}, "Fleet"), overview(list, usage),
       h("h2", {}, "Machines"),
-      h("div", { class: "cards" }, list.map(nodeCard), list.some((n) => n.kind === "cloud") ? null : cloudPlaceholder()),
+      h("div", { class: "cards" }, list.map((n) => nodeCard(n, idle[n.name])), list.some((n) => n.kind === "cloud") ? null : cloudPlaceholder()),
       pairing,
       h("h2", {}, "Usage · last 7 days"), usageTable(usage));
   };
