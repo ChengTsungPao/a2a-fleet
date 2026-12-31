@@ -1,6 +1,6 @@
 # Install a2a-fleet on Windows and set this computer up as a node.
 #
-#   gh repo clone ChengTsungPao/a2a-fleet; cd a2a-fleet; .\install.ps1
+#   git clone https://github.com/ChengTsungPao/a2a-fleet; cd a2a-fleet; .\install.ps1
 #
 # What it does: installs uv if missing, installs the `fleet` and `pc-remote`
 # commands for your user, and runs `fleet setup`. Safe to run again to upgrade.

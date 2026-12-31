@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # Install a2a-fleet on macOS or Linux and set this computer up as a node.
 #
-#   gh repo clone ChengTsungPao/a2a-fleet && cd a2a-fleet && ./install.sh
+#   git clone https://github.com/ChengTsungPao/a2a-fleet && cd a2a-fleet && ./install.sh
 #
 # What it does: installs uv if missing, installs the `fleet` and `pc-remote`
 # commands for your user, and runs `fleet setup`. Safe to run again to upgrade.

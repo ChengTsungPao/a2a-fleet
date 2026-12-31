@@ -214,7 +214,7 @@ def build_router(cfg: RemoteConfig, host: Host, prefix: str = "/api/v1/remote") 
                     if size > limit:
                         raise HTTPException(413, f"file is larger than {cfg.max_upload_mb} MB")
                     f.write(chunk)
-        except HTTPException:
+        except BaseException:  # too large, or the connection was lost: keep no partial file
             target.unlink(missing_ok=True)
             raise
         host.audit(actor, "remote.file.upload", {"path": str(target), "bytes": size})

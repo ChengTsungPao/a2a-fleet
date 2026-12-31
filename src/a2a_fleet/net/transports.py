@@ -78,7 +78,10 @@ class HttpTransport(PeerTransport):
             except ValueError:
                 detail = r.text
             raise PeerError(r.status_code, f"[{name}] {detail}")
-        return r.json()
+        try:
+            return r.json()
+        except ValueError as e:
+            raise PeerError(502, f"peer '{name}' did not answer like a fleet node; check its address") from e
 
     async def aclose(self) -> None:
         await self._http.aclose()

@@ -6,7 +6,7 @@
 
 | 誰 | 想做什麼 | 需要的東西 | 現況 |
 |---|---|---|---|
-| 個人 | 自己的幾台電腦與手機之間互相派工、對話、控制 | 每台下載執行檔 → `fleet up` → 配對碼 | 可用（執行檔已在本機建置並驗證；公開下載要等 repo 與 release 公開） |
+| 個人 | 自己的幾台電腦與手機之間互相派工、對話、控制 | 每台下載執行檔 → `fleet up` → 配對碼 | 可用（執行檔已在本機建置並驗證；公開下載要等第一個 release） |
 | 小團隊、朋友 | 把彼此的機器配成一個私有池 | 同上，加上共用的 ZeroTier 網路；用量在 Fleet 頁可查 | 可用；要限制每個人的用量，設定 `[pool.quotas]`（見 [POOL.md](POOL.md)） |
 | 想出租算力的人 | 把機器掛到公共的池子給別人用 | 雲端 hub、帳號、沙盒、計費 | 只有設計（見 [POOL.md](POOL.md)）；需要先把 AWS 那段架起來 |
 
@@ -17,7 +17,7 @@
 | 方式 | 指令 | 需要 | 適合 |
 |---|---|---|---|
 | 獨立執行檔 | Windows：`irm https://github.com/ChengTsungPao/a2a-fleet/releases/latest/download/get.ps1 \| iex`<br>macOS / Linux：`curl -fsSL https://github.com/ChengTsungPao/a2a-fleet/releases/latest/download/get.sh \| sh` | 什麼都不用 | 一般使用者 |
-| 從原始碼 | `gh repo clone ChengTsungPao/a2a-fleet && cd a2a-fleet && ./install.ps1`（或 `./install.sh`） | git；安裝程式會裝 uv | 開發者、想改程式的人 |
+| 從原始碼 | `git clone https://github.com/ChengTsungPao/a2a-fleet && cd a2a-fleet && ./install.ps1`（或 `./install.sh`） | git；安裝程式會裝 uv | 開發者、想改程式的人 |
 | 容器 | `docker build -f deploy/Dockerfile -t a2a-fleet .` | Docker | 雲端 hub |
 
 裝好之後都是同一個指令：
@@ -39,7 +39,7 @@ fleet connect claude
 
 | 限制 | 影響 | 之後 |
 |---|---|---|
-| Repo 與 release 目前是私有的 | 上面的下載網址別人還打不開 | 決定公開後即可用；在那之前給對方執行檔或 repo 存取權 |
+| 還沒有發佈第一個 release | 上面的下載網址現在是 404 | 推一個 `v*` 的 tag 就會產生；在那之前從原始碼安裝 |
 | 執行檔沒有程式碼簽章 | Windows SmartScreen、macOS Gatekeeper 會警告 | 申請簽章憑證；macOS 需要 notarization |
 | 沒有自動更新 | 要重新下載 | 加 `fleet upgrade` |
 | 沒有圖形化安裝程式與系統匣圖示 | 需要開 terminal 打一個指令 | 包一層桌面殼（Tauri 之類），API 不用改 |

@@ -40,7 +40,7 @@ CODE_TTL_S = 600
 MAX_ATTEMPTS = 5  # wrong codes from one address before that address is locked out
 MAX_TOTAL_ATTEMPTS = 20  # wrong codes from anywhere before the window closes
 DETAIL_LIMIT = 200
-_NAME = re.compile(r"^[\w.-]{1,64}$")
+_NAME = re.compile(r"[\w.-]{1,64}\Z")  # \Z, not $: $ also accepts a final line break
 
 
 class ClaimBody(BaseModel):
