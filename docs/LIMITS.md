@@ -47,9 +47,10 @@
 |---|---|---|
 | 防毒軟體可能擋下 fleet 或 agent 的程式 | 實際遇過 Symantec SONAR 隔離 `fleet.exe` 與某個 MCP server 的 `.exe`：節點突然消失，或 agent 的任務一直停在 running | 看防毒的偵測紀錄；確認是誤判後，由管理這台電腦的人加入例外 |
 | `retention_days` 只清任務 | 對話紀錄會一直留在 `fleet.db` | — |
-| `fleet autostart` 在 Windows 登入時會開一個主控台視窗 | 關掉視窗節點就停了 | 把視窗縮小 |
+| `fleet autostart` 在 Windows 登入時會開一個主控台視窗 | 關掉視窗節點就停了 | 把視窗縮小；或用 Windows 安裝檔、`fleet tray`，在背景執行 |
 | 修改 `fleet.toml` 要重啟節點 | 新增 agent、政策不會立刻生效 | 重啟；配對與 `fleet connect` 不用重啟 |
-| 升級前要先停止節點 | Windows 會因檔案被占用而安裝失敗 | 先停再跑安裝程式 |
+| 從原始碼升級前要先停止節點 | Windows 會因檔案被占用而安裝失敗 | 先停再跑安裝程式；Windows 安裝檔會自己停止並重啟節點 |
+| 直接執行安裝檔更新時，不檢查有沒有任務在跑 | 執行中的任務會中斷 | 從圖示選單或 `fleet upgrade` 更新，有任務時會先擋下 |
 | 節點重啟時正在跑的任務會標為 `interrupted` | 該任務不會自動重跑（討論室的回合會） | 用「Run again」 |
 | hub 的反向通道佇列在記憶體 | hub 重啟會掉未送達的請求 | 呼叫方收到 `502` 後重試 |
 | 反向通道只傳 JSON | 經 hub 不能下載檔案或截圖（回 `415`） | 直接連該節點 |

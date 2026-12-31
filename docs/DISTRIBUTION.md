@@ -16,6 +16,7 @@
 
 | 方式 | 指令 | 需要 | 適合 |
 |---|---|---|---|
+| Windows 安裝檔（v0.3.0 起） | 下載 `fleet-windows-x86_64-setup.exe` 點兩下 | 什麼都不用 | 不想開 terminal 的 Windows 使用者 |
 | 獨立執行檔 | Windows：`irm https://github.com/ChengTsungPao/a2a-fleet/releases/latest/download/get.ps1 \| iex`<br>macOS / Linux：`curl -fsSL https://github.com/ChengTsungPao/a2a-fleet/releases/latest/download/get.sh \| sh` | 什麼都不用 | 一般使用者 |
 | 從原始碼 | `git clone https://github.com/ChengTsungPao/a2a-fleet && cd a2a-fleet && ./install.ps1`（或 `./install.sh`） | git；安裝程式會裝 uv | 開發者、想改程式的人 |
 | 容器 | `docker build -f deploy/Dockerfile -t a2a-fleet .` | Docker | 雲端 hub |
@@ -35,13 +36,20 @@ fleet connect claude
 - `.github/workflows/release.yml`：推一個 `v*` 的 tag，先對那個 commit 在三個平台跑 lint 與測試（同 `ci.yml`），再在 Windows、macOS、Linux 上各建置一次，**每個都會實際啟動並檢查**（設定、啟動、健康檢查、兩個網頁、`fleet nodes`、另外啟動 `fleet pc-remote serve`），通過後連同 wheel 與下載用的安裝程式一起附到 GitHub Release，`SHA256SUMS` 涵蓋所有附檔。tag（去掉 `v`）與 `pyproject.toml` 的版本不同時不發佈。也可以手動觸發，只測試、建置與檢查，不發佈。
 - 執行檔裡的 `fleet connect` 與 `fleet autostart` 會指向執行檔自己的路徑，所以放在哪裡都能用。
 
+## Windows 安裝檔是怎麼做的
+
+- `packaging/windows_installer.py` 用 PyInstaller 建一個資料夾，裡面的 `fleet.exe`（有主控台）與 `fleet-tray.exe`（沒有視窗）共用同一組檔案，再用 Inno Setup（`packaging/windows.iss`）包成安裝檔。只裝給目前的使用者：`%LOCALAPPDATA%\Programs\a2a-fleet`。
+- `fleet-tray.exe` 就是 `fleet tray`（`cli/tray.py`）：在背景啟動 `fleet serve`、結束了就再啟動；已經有節點在跑時不會再開一個。節點的輸出在 `~/.a2a-fleet/serve.log`。
+- 更新（`host/updates.py`）：向 GitHub 查最新的 release，下載安裝檔並核對 `SHA256SUMS`，再由安裝檔停止節點、換檔、重新啟動。**校驗碼只能證明檔案完整、與 release 上的相同**；沒有簽章，所以能不能信任發佈者，靠的是 GitHub 帳號的安全。因此預設不會自動安裝。
+- release 工作流程會在 GitHub 的 Windows 機器上實際安裝、結束節點看它會不會重啟、在執行中覆蓋更新、再移除（`packaging/test_installer.ps1`；會改 PATH 與登入啟動，不要在自己的電腦上跑）。
+
 ## 目前的限制
 
 | 限制 | 影響 | 之後 |
 |---|---|---|
 | 執行檔沒有程式碼簽章 | Windows SmartScreen、macOS Gatekeeper 會警告 | 申請簽章憑證；macOS 需要 notarization |
-| 沒有自動更新 | 要重新下載 | 加 `fleet upgrade` |
-| 沒有圖形化安裝程式與系統匣圖示 | 需要開 terminal 打一個指令 | 包一層桌面殼（Tauri 之類），API 不用改 |
+| 安裝檔與圖示只有 Windows，介面是英文 | macOS / Linux 要開 terminal 打一個指令 | 有人需要再做 |
+| 更新要按一下才安裝 | 不會自己升級 | 有簽章後再考慮自動安裝 |
 | 沒有上架 PyPI | 不能 `pip install a2a-fleet` | release 已會產生 wheel；需要帳號與套件名稱 |
 | macOS 只有 Apple Silicon、Linux 只有 x86_64 | 其他架構（含 Intel Mac）要從原始碼安裝；`get.sh` 會說明並指向 `install.sh`（在 Rosetta 下執行的 shell 會自動選 Apple Silicon 版） | 在工作流程的 matrix 加一行 |
 | 單檔執行檔每次啟動要先解壓 | 啟動多一兩秒 | 可改成資料夾形式 |

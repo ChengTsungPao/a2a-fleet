@@ -299,6 +299,7 @@ src/a2a_fleet/
     main.py           日常指令：serve、run、ask、ls、log、approve…
     setup.py          加入 fleet：setup、discover、pair、connect、autostart
     zerotier.py       fleet zerotier 指令（實作在 host/zerotier.py）
+    tray.py           fleet tray（Windows 背景圖示，看顧節點）、fleet upgrade
   app.py            組裝 ASGI app
   entry/            ① 入口：不含業務邏輯
     api/              REST，依領域分檔：tasks、conversations、pairing、link、public
@@ -327,7 +328,7 @@ src/a2a_fleet/
   pool/             選用：每人用量配額（只有設定了才會掛上去）
   plugins.py        外掛的約定：setup(ctx)、PluginContext、匯入 plugins 列的模組
   agents/           agent adapter：claude、codex、antigravity、command、action
-  host/             這台電腦：ZeroTier 與 agent CLI 的狀態與安裝（只跑固定的官方安裝程式）；fleet setup 與 Settings 頁共用
+  host/             這台電腦：ZeroTier 與 agent CLI 的狀態與安裝（只跑固定的官方安裝程式）；fleet setup 與 Settings 頁共用。`updates.py` 找、核對、安裝新版
   auth.py           token → Principal（角色、scope）
   config.py         fleet.toml 的 schema 與範本；載入時合併 managed.toml（`[remote]` 只當成一般資料，不匯入 pc_remote）
   state.py          程式管理的狀態檔：managed.toml、admin.token
@@ -603,6 +604,8 @@ class MyBot(ChatBot):
 | 配對 | `fleet pair` ↔ `fleet pair <code>` | 一邊顯示配對碼，另一邊找到它並交換 token | 見下方 |
 | 接上 harness | `fleet connect claude\|codex\|antigravity` | 發一個 operator token 並向該 harness 註冊 MCP server | 其他 harness 會印出通用的 stdio 設定 |
 | 開機啟動 | `fleet autostart` | Windows 工作排程、macOS launchd、Linux systemd user unit | `--print` 只顯示會做什麼 |
+| 背景執行（Windows） | `fleet tray` | 無視窗啟動 `fleet serve` 並看顧它；登入啟動用 `HKCU\...\Run` | 安裝檔裝的就是它；已有節點在跑時只顯示狀態 |
+| 更新 | `fleet upgrade` | 查 GitHub 最新 release、核對 SHA256、換掉程式 | 只用於下載版；原始碼安裝會提示用 `git pull` |
 
 配對的細節：
 

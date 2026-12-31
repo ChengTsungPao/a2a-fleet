@@ -33,7 +33,7 @@ git clone https://github.com/ChengTsungPao/a2a-fleet; cd a2a-fleet; .\install.ps
 git clone https://github.com/ChengTsungPao/a2a-fleet && cd a2a-fleet && ./install.sh
 ```
 
-不想裝 git 與 Python，可以改用一行下載的[獨立執行檔](docs/INSTALL.md#獨立執行檔)。
+不想裝 git 與 Python：Windows 可以用[安裝檔](docs/INSTALL.md#windows-安裝檔)（在背景執行，圖示在工作列右下角），其他平台用一行下載的[獨立執行檔](docs/INSTALL.md#獨立執行檔)。
 
 安裝程式會問要不要順便裝 ZeroTier、寫好設定，並印出登入網頁用的 admin token。然後：
 
