@@ -1,6 +1,6 @@
 [project]
 name = "a2a-fleet"
-version = "0.2.0"
+version = "0.3.0"
 description = "Governed agent-to-agent delegation across your own machines (MCP + REST + mobile PWA)."
 license = "MIT"
 license-files = ["LICENSE"]
@@ -14,6 +14,7 @@ dependencies = [
     "pydantic>=2.7",
     "psutil>=5.9",
     "pillow>=10",
+    "pystray>=0.19; sys_platform == 'win32'",
 ]
 
 [project.scripts]

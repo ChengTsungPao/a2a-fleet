@@ -3,6 +3,7 @@
 One file serves as both programs, so a single download gives both:
     fleet ...            the fleet node and its commands
     fleet pc-remote ...  the stand-alone computer remote (same as `pc-remote`)
+fleet-tray(.exe) is the same program without a console; it shows the notification-area icon.
 If the executable itself is named pc-remote(.exe), it behaves as pc-remote.
 """
 import sys
@@ -19,7 +20,7 @@ def main() -> None:
         return
     from a2a_fleet.cli.main import main as fleet_main
 
-    fleet_main()
+    fleet_main(["tray", *sys.argv[1:]] if name == "fleet-tray" else None)
 
 
 if __name__ == "__main__":

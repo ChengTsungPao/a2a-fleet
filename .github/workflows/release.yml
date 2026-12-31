@@ -1,6 +1,6 @@
 name: Release
 
-# Builds the standalone `fleet` executable for Windows, macOS and Linux.
+# Builds the standalone `fleet` executable for Windows, macOS and Linux, and the Windows installer.
 # - On a tag like v0.3.0: lints and tests that commit, builds, smoke-tests and attaches the
 #   files to a GitHub Release.
 # - Run by hand, or on a pull request that touches packaging: tests, builds and smoke-tests only,
@@ -91,9 +91,32 @@ jobs:
           name: ${{ matrix.asset }}
           path: out/${{ matrix.asset }}
 
+  installer:
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked
+      - name: Inno Setup
+        run: if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
+      - name: Build
+        run: uv run --with pyinstaller python packaging/windows_installer.py
+      - name: Install, update and remove it
+        run: |
+          $env:FLEET_HOME = "$env:RUNNER_TEMP\fleet-home"
+          ./packaging/test_installer.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fleet-windows-x86_64-setup.exe
+          path: dist/fleet-windows-x86_64-setup.exe
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, installer]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
