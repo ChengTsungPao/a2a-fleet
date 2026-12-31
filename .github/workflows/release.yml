@@ -1,17 +1,21 @@
 name: Release
 
 # Builds the standalone `fleet` executable for Windows, macOS and Linux, and the Windows installer.
-# - On a tag like v0.3.0: lints and tests that commit, builds, smoke-tests and attaches the
-#   files to a GitHub Release.
-# - Run by hand, or on a pull request that touches packaging: tests, builds and smoke-tests only,
-#   keeping the files as artifacts.
+# Everyday checks are in ci.yml; this runs only when asked to:
+# - By hand (Actions > Release > Run workflow), on any branch: tests, builds, tries the files and
+#   keeps them as artifacts of the run. With "publish" ticked, on main only, it also creates the
+#   tag and the GitHub Release for the version in pyproject.toml.
+# - On a tag like v0.3.0: the same, and publishes.
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
-  pull_request:   # a change to how the executable is built is checked by building it
-    paths: ["packaging/**", ".github/workflows/release.yml", "pyproject.toml"]
+    inputs:
+      publish:
+        description: "Publish a GitHub Release (main only). Unticked: build only, files are in the run's artifacts"
+        type: boolean
+        default: false
 
 permissions:
   contents: read   # only the release job below may write
@@ -115,7 +119,7 @@ jobs:
           path: dist/fleet-windows-x86_64-setup.exe
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (inputs.publish && github.ref == 'refs/heads/main')
     needs: [build, installer]
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -124,10 +128,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - name: The tag matches the version in pyproject.toml
+      - name: The version in pyproject.toml, which a pushed tag must match
         run: |
           version=$(uv run --no-project python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
-          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+          echo "TAG=v$version" >> "$GITHUB_ENV"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
             echo "::error::tag $GITHUB_REF_NAME does not match pyproject.toml version $version"
             exit 1
           fi
@@ -143,4 +148,4 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" out/* --generate-notes
+        run: gh release create "$TAG" out/* --target "$GITHUB_SHA" --generate-notes
