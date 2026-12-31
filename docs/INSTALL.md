@@ -79,7 +79,21 @@ fleet unpair laptop              # 取消配對（兩邊各做一次）
 
 配對碼是六位數、只能用一次、10 分鐘內有效、錯 5 次就失效。**目前配對只支援 ZeroTier 內網，不支援經雲端配對。**
 
-**不想裝 Python？** 也可以直接用獨立執行檔（一個檔案，`fleet` 與 `pc-remote` 都在裡面）。執行檔由 release 流程在 Windows、macOS、Linux 上建置並實際啟動檢查；下載方式與限制見 [DISTRIBUTION.md](DISTRIBUTION.md)。裝好後 `fleet up` 一個指令就會完成設定並啟動。
+## 獨立執行檔
+
+不想裝 git 與 Python，可以用一個檔案的執行檔（`fleet` 與 `pc-remote` 都在裡面）：
+
+```powershell
+# Windows
+irm https://github.com/ChengTsungPao/a2a-fleet/releases/latest/download/get.ps1 | iex
+```
+
+```bash
+# macOS（Apple Silicon）/ Linux（x86_64）
+curl -fsSL https://github.com/ChengTsungPao/a2a-fleet/releases/latest/download/get.sh | sh
+```
+
+裝好後 `fleet up` 一個指令就會完成設定並啟動。執行檔**沒有程式碼簽章**，Windows、macOS 或防毒軟體可能會警告或擋下；其他限制見 [DISTRIBUTION.md](DISTRIBUTION.md)。
 
 ## 升級
 
