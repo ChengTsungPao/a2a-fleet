@@ -2,7 +2,7 @@
 // Rows: cloud hubs, this node, paired machines, then machines seen only through a peer.
 // Nodes reported only by a peer (one hop away) are drawn dashed.
 
-import { every, fill, h, meta, nodes, onLeave, pill, prefs, remoteHref } from "../lib.js";
+import { every, fill, h, meta, nodes, onLeave, pill, prefs, remoteHref, talkHref } from "../lib.js";
 
 const NS = "http://www.w3.org/2000/svg";
 function svg(tag, attrs = {}, ...kids) {
@@ -132,6 +132,7 @@ function details(n, graph) {
       meta("Connected to: " + (linked.join(", ") || "nothing yet")),
       h("div", { class: "actions" },
         h("button", { onclick: () => { prefs.set("w.node", n.name); location.hash = "#/work"; } }, "Work on this node"),
+        talkHref(n) ? h("a", { class: "btn", href: talkHref(n) }, "Start a conversation here") : null,
         remoteHref(n) ? h("a", { class: "btn", href: remoteHref(n) }, "Control this PC") : null),
     ] : meta(n.error || "unreachable"));
 }
@@ -159,7 +160,11 @@ export async function view(render) {
     // A refresh replaces the drawing; put focus back on the node that had it.
     if (focused != null) [...box.querySelectorAll(".node[tabindex]")].find((g) => g.dataset.name === focused)?.focus({ preventScroll: true });
   };
-  const draw = async () => { list = await nodes(true); paint(); };
+  const draw = async () => {
+    list = await nodes(true);
+    selected ??= list.find((n) => n.self)?.name ?? null;  // start with this machine instead of an empty panel
+    paint();
+  };
   render(h("h1", {}, "Map"),
     h("p", { class: "muted small" }, "Every node this one knows about. Solid lines are direct connections; dashed lines go through a hub or a reverse link."),
     box,

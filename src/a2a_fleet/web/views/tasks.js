@@ -101,7 +101,7 @@ async function detailView(render, [id, node]) {
       const open = !!head.querySelector("details")?.open;
       durEl = h("span", {}, dur(t) || "");
       fill(head,
-        h("div", { class: "row" }, h("a", { href: threadOf(t), class: "small" }, room ? "← Conversation" : "← Thread"), pill(t.status)),
+        h("div", { class: "row" }, h("a", { href: threadOf(t), class: "small back" }, room ? "← Conversation" : "← Thread"), pill(t.status)),
         h("div", { class: "card", style: "margin-top:10px" }, h("div", { class: "summary clamp-long" }, p.instruction),
           meta(`${p.agent} on ${t.node}`, `by ${t.requester}`, ago(t.created_at), durEl)),
         t.status === "pending_approval" ? h("div", { class: "banner warn" }, `Needs approval (rule “${t.policy_rule}”).`,

@@ -26,6 +26,8 @@ export const fill = (el, ...kids) => el.replaceChildren(...clean(kids));
 // Each item becomes its own flex child, so the gap separates them.
 export const meta = (...items) => h("div", { class: "meta" }, clean(items).map((i) => h("span", {}, i)));
 export const pill = (status) => h("span", { class: "pill " + status }, String(status).replaceAll("_", " "));
+// Agents end a conversation with this marker; people do not need to see it.
+export const spoken = (text) => String(text).replace(/\s*\[\[DONE\]\]\s*$/, "");
 export const option = (value, label = value) => h("option", { value }, label);
 
 // ---- per-browser preferences (token, last choices, drafts) ----
@@ -165,6 +167,9 @@ export const forgetNodes = () => { nodesCache.at = 0; };
 export const onlineNodes = async () => (await nodes()).filter((n) => n.online);
 // Agents a person can address with free text (one-tap action tables are excluded).
 export const chatAgents = (node) => (node ? node.agents.filter((a) => a.available && !a.actions) : []);
+
+// Where to start a conversation between agents that all run on one machine.
+export const talkHref = (node) => (can("run") && chatAgents(node).length ? `#/rooms/new?node=${encodeURIComponent(node.name)}` : null);
 
 export async function tasksAcross(node, status, limit = 50) {
   const targets = node ? [node] : (await onlineNodes()).map((n) => n.name);

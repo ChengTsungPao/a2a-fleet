@@ -3,7 +3,7 @@
 // direct line). Turns that wait for an approval are listed first, decidable in one tap.
 
 import { ACTIVE, ago, api, can, confirmButton, cost, dur, every, fill, forgetNodes, guard, h, hasArmed, meta, nodes,
-         onlineNodes, option, pill, prefs, submitOnCtrlEnter, taskHref, tasksAcross, toast } from "../lib.js";
+         onlineNodes, option, pill, prefs, spoken, submitOnCtrlEnter, taskHref, tasksAcross, toast } from "../lib.js";
 
 const FILTERS = [["all", "All"], ["running", "Running"], ["done", "Finished"]];
 const threadHref = (node, key) => `#/work/${encodeURIComponent(node)}/${encodeURIComponent(key)}`;
@@ -48,7 +48,7 @@ async function rows(node) {
     who: [`${t.agent} on ${t.node}`], count: t.turns, unit: "turn", kind: t.session_id ? null : "single task" }));
   const fromConvs = convs.filter((c) => !node || c.participants.some((p) => (p.node || c.host_node) === node)).map((c) => ({
     href: `#/rooms/${c.id}`, title: c.topic, at: c.last_message?.ts || c.created_at,
-    preview: c.last_message ? `${c.last_message.author}: ${c.last_message.text}` : "",
+    preview: c.last_message ? `${c.last_message.author}: ${spoken(c.last_message.text)}` : "",
     status: c.status, running: c.status === "running",
     who: c.participants.map((p) => `${p.agent} on ${p.node || c.host_node}`), count: c.message_count, unit: "message",
     kind: c.kind === "direct" ? "direct line" : "room" }));
@@ -88,7 +88,8 @@ async function listView(render) {
   };
   nodeSel.onchange = guard(() => { prefs.set("w.node", nodeSel.value); return draw(true); });
   render(h("h1", {}, "Work"),
-    h("div", { class: "toolbar" }, seg, nodeSel), needs,
+    h("div", { class: "toolbar" }, seg, nodeSel,
+      can("run") ? h("a", { class: "btn", href: "#/rooms/new" }, "New conversation") : null), needs,
     h("h2", {}, "Threads"), note, out);
   await draw(true);
   every(5000, draw);
@@ -130,7 +131,7 @@ async function threadView(render, [node, key]) {
     lastKey = stamp;
     sid = tasks.map((t) => t.session_id || t.packet.resume_session).reverse().find(Boolean) || null;
     fill(head,
-      h("a", { href: "#/work", class: "small" }, "← Work"),
+      h("a", { href: "#/work", class: "small back" }, "← Work"),
       h("h1", { class: "clamp" }, tasks[0].packet.instruction),
       meta(`${last.packet.agent} on ${node}`, `${tasks.length} ${tasks.length === 1 ? "turn" : "turns"}`, last.workdir,
         sid ? h("span", { class: "mono" }, `session ${sid}`) : "no session (this agent does not keep one)"));

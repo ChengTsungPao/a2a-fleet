@@ -1,7 +1,7 @@
 // Rooms: conversations between agents, possibly on different machines and
 // different harnesses. Start one, and a chat view a human can join (they are listed in Work).
 
-import { ago, api, can, chatAgents, confirmButton, every, fill, guard, h, meta, onlineNodes, option, pill, submitOnCtrlEnter, toast } from "../lib.js";
+import { ago, api, can, chatAgents, confirmButton, every, fill, guard, h, meta, onlineNodes, option, pill, spoken, submitOnCtrlEnter, toast } from "../lib.js";
 
 const who = (p, host) => `${p.agent} on ${p.node || host}`;
 // Speakers who are not participants: "human:<token>" (this UI, the CLI) or
@@ -13,10 +13,10 @@ const outside = (author) => {
 
 // ---- start ----
 function participantRow(list, preset, onRemove) {
-  const name = h("input", { placeholder: "name", value: preset.name, required: true, "aria-label": "Participant name", autocapitalize: "off" });
-  const node = h("select", { "aria-label": "Node" }, option("auto", "Auto"), list.map((n) => option(n.name)));
-  const agent = h("select", { "aria-label": "Agent" });
-  const role = h("input", { placeholder: "role (optional), e.g. writes the code", value: preset.role || "", "aria-label": "Role" });
+  const name = h("input", { value: preset.name, required: true, autocapitalize: "off" });
+  const node = h("select", {}, option("auto", "Auto"), list.map((n) => option(n.name)));
+  const agent = h("select");
+  const role = h("input", { placeholder: "e.g. writes the code", value: preset.role || "" });
   const sync = () => {
     const n = list.find((x) => x.name === node.value);
     const names = n ? chatAgents(n).map((a) => a.name) : [...new Set(list.flatMap((x) => chatAgents(x).map((a) => a.name)))];
@@ -26,16 +26,19 @@ function participantRow(list, preset, onRemove) {
   };
   if (list.some((n) => n.name === preset.node)) node.value = preset.node;
   node.onchange = sync; sync();
+  const field = (label, input) => h("div", {}, h("label", {}, label, input));
   const el = h("div", { class: "card participant" },
-    h("div", { class: "grid3" }, name, node, agent), role,
+    h("div", { class: "grid3" }, field("Name", name), field("Machine", node), field("Agent", agent)), field("Role (optional)", role),
     h("button", { type: "button", class: "link", onclick: () => onRemove(row) }, "Remove"));
   const row = { el, value: () => ({ name: name.value.trim(), node: node.value, agent: agent.value, role: role.value.trim() }) };
   return row;
 }
 
-async function newView(render) {
+async function newView(render, q) {
   const list = await onlineNodes();
-  // Default: two different harnesses, on two machines when there are two.
+  // ?node= puts everyone on that machine: agents on one computer can talk to each other too.
+  // Otherwise: two different harnesses, on two machines when there are two.
+  const only = list.find((n) => n.name === q.get("node"));
   const has = (n, a) => chatAgents(n).some((x) => x.name === a);
   const first = list.find((n) => has(n, "claude")) || list[0];
   const second = list.find((n) => n !== first && has(n, "codex")) || list.find((n) => has(n, "codex")) || first;
@@ -44,8 +47,14 @@ async function newView(render) {
   const redraw = () => fill(box, rows.map((r) => r.el));
   const remove = (row) => { if (rows.length > 2) { rows = rows.filter((r) => r !== row); redraw(); } else toast("A conversation needs at least two participants"); };
   const add = (preset) => { rows.push(participantRow(list, preset, remove)); redraw(); };
-  add({ name: "claude", node: first?.name, agent: "claude" });
-  add({ name: "codex", node: second?.name, agent: has(second || {agents: []}, "codex") ? "codex" : "claude" });
+  if (only) {
+    const [a, b = a] = chatAgents(only).map((x) => x.name);
+    add({ name: a, node: only.name, agent: a });
+    add({ name: a === b ? b + "2" : b, node: only.name, agent: b });
+  } else {
+    add({ name: "claude", node: first?.name, agent: "claude" });
+    add({ name: "codex", node: second?.name, agent: has(second || {agents: []}, "codex") ? "codex" : "claude" });
+  }
 
   const topic = h("textarea", { id: "r-topic", required: true, placeholder: "What should they work out together? e.g. Design the retry policy for the upload API, then agree on the test cases." });
   const turns = h("input", { id: "r-turns", type: "number", min: 1, max: 100, value: 6 });
@@ -58,9 +67,10 @@ async function newView(render) {
     } finally { submit.disabled = false; }
   }) },
     h("h1", {}, "New conversation"),
+    h("p", { class: "small muted" }, "The agents take turns until the goal is done. They can run on one machine or on several."),
     h("label", { htmlFor: "r-topic" }, "Goal"), topic,
     h("h2", {}, "Participants · they speak in this order"), box,
-    h("button", { type: "button", onclick: () => add({ name: "agent" + (rows.length + 1), node: first?.name, agent: "claude" }) }, "Add participant"),
+    h("button", { type: "button", onclick: () => add({ name: "agent" + (rows.length + 1), node: (only || first)?.name, agent: "claude" }) }, "Add participant"),
     h("label", { htmlFor: "r-turns" }, "Stop after this many messages"), turns,
     h("div", { class: "actions" }, h("button", { type: "button", onclick: () => history.back() }, "Back"), submit)));
 }
@@ -95,7 +105,7 @@ async function roomView(render, id) {
       h("div", { class: "by" }, h("b", {}, out ? `${out.name} (${out.kind === "agent" ? "harness" : "person"})` : m.author),
         p ? h("span", { class: "muted" }, " · " + who({ ...p, node: m.node || p.node }, c.host_node)) : null,
         m.task_id ? h("a", { href: `#/tasks/${m.task_id}/${encodeURIComponent(m.node || c.host_node)}`, class: "muted" }, "log") : null),
-      h("div", { class: "summary" }, m.text));
+      h("div", { class: "summary" }, spoken(m.text)));
   };
 
   const draw = async () => {
@@ -108,7 +118,7 @@ async function roomView(render, id) {
     more.hidden = direct;
     const key = JSON.stringify([c.status, c.turn, c.max_turns, c.topic, c.participants, ago(c.created_at)]);
     if (key !== headKey) { headKey = key; fill(head,
-      h("div", { class: "row" }, h("a", { href: "#/work", class: "small" }, "← Work"), pill(c.status)),
+      h("div", { class: "row" }, h("a", { href: "#/work", class: "small back" }, "← Work"), pill(c.status)),
       h("div", { class: "card", style: "margin-top:10px" }, h("div", { class: "summary clamp-long" }, c.topic),
         meta(direct ? "direct line" : `turn ${c.turn}/${c.max_turns}`, `by ${c.requester}`, ago(c.created_at)),
         h("div", { class: "chips" }, c.participants.map((p, i) => h("span", { class: "chip p" + (i % 4) }, `${p.name} · ${who(p, c.host_node)}`))))); }
@@ -134,4 +144,4 @@ async function roomView(render, id) {
   every(1500, async () => { if (running) await draw(); });
 }
 
-export const view = (render, args) => (args[0] === "new" ? newView(render) : roomView(render, args[0]));
+export const view = (render, args, q) => (args[0] === "new" ? newView(render, q) : roomView(render, args[0]));
