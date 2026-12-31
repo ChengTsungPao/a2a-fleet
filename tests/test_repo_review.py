@@ -77,6 +77,7 @@ def test_an_upload_cut_off_half_way_leaves_no_file(tmp_path):
 
 def test_windows_autostart_needs_no_administrator_and_has_no_time_limit(monkeypatch):
     """`schtasks /SC ONLOGON` is refused without administrator rights, and its tasks end after 72 hours."""
+    monkeypatch.setattr(setup, "_fleet_command", lambda: "fleet.exe")  # looking it up as Windows fails elsewhere
     monkeypatch.setattr(setup.sys, "platform", "win32")
     [[*_, script]], file, _ = setup.autostart_plan(Path("C:/Users/O'Neil/fleet.toml"))
     assert file is None and "Register-ScheduledTask" in script and "-ExecutionTimeLimit ([TimeSpan]::Zero)" in script
