@@ -247,6 +247,8 @@ def test_live_log_keeps_a_character_split_at_the_current_end(svc, operator):
     t = svc.submit(DelegationPacket(agent="sleep", instruction="x"), operator)
     wait_status(svc, t.id, TaskStatus.RUNNING)
     path, raw = svc._log_path(t.id, "stdout"), "中文".encode()
+    while not path.exists():  # "running" comes just before the (empty) log is made; that would erase our text
+        time.sleep(0.01)
     with open(path, "ab") as f:
         f.write(raw[:4])
     a = svc.read_log(t.id, 0)
