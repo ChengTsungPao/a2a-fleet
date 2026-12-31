@@ -45,6 +45,7 @@
 
 | 限制 | 影響 | 怎麼辦 |
 |---|---|---|
+| 防毒軟體可能擋下 fleet 或 agent 的程式 | 實際遇過 Symantec SONAR 隔離 `fleet.exe` 與某個 MCP server 的 `.exe`：節點突然消失，或 agent 的任務一直停在 running | 看防毒的偵測紀錄；確認是誤判後，由管理這台電腦的人加入例外 |
 | `retention_days` 只清任務 | 對話紀錄會一直留在 `fleet.db` | — |
 | `fleet autostart` 在 Windows 登入時會開一個主控台視窗 | 關掉視窗節點就停了 | 把視窗縮小 |
 | 修改 `fleet.toml` 要重啟節點 | 新增 agent、政策不會立刻生效 | 重啟；配對與 `fleet connect` 不用重啟 |
