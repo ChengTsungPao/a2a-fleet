@@ -33,7 +33,10 @@ fleet connect claude
 
 - `packaging/build.py` 用 PyInstaller 把 `fleet` 與 `pc-remote` 打成**一個檔案**（Windows 約 32 MB），網頁檔案包在裡面。
 - 同一個檔案兩種用法：`fleet ...`，以及 `fleet pc-remote serve ...`（把檔名改成 `pc-remote` 也可以）。
-- `.github/workflows/release.yml`：推一個 `v*` 的 tag，先對那個 commit 在三個平台跑 lint 與測試（同 `ci.yml`），再在 Windows、macOS、Linux 上各建置一次，**每個都會實際啟動並檢查**（設定、啟動、健康檢查、兩個網頁、`fleet nodes`、另外啟動 `fleet pc-remote serve`），通過後連同 wheel 與下載用的安裝程式一起附到 GitHub Release，`SHA256SUMS` 涵蓋所有附檔。tag（去掉 `v`）與 `pyproject.toml` 的版本不同時不發佈。也可以手動觸發，只測試、建置與檢查，不發佈。
+- 平常的 PR 只跑檢查（`ci.yml`：lint 與測試）。建檔案用 `.github/workflows/release.yml`，兩種方式啟動：
+  - **手動**（Actions → Release → Run workflow，可選任何分支）：檔案放在那次執行的 artifact，**預設不發佈**，適合拿測試版；下載 artifact 要登入 GitHub。勾選 publish 才會建立 tag 與 GitHub Release，而且只在 `main` 有效。
+  - **推一個 `v*` 的 tag**：一樣會建檔，並且發佈。tag（去掉 `v`）與 `pyproject.toml` 的版本不同時不發佈。
+- 每次都先在三個平台跑 lint 與測試，再於 Windows、macOS、Linux 各建置一次，**每個都會實際啟動並檢查**（設定、啟動、健康檢查、兩個網頁、`fleet nodes`、另外啟動 `fleet pc-remote serve`）。發佈時連同 wheel、Windows 安裝檔與下載用的安裝程式一起附上，`SHA256SUMS` 涵蓋所有附檔。
 - 執行檔裡的 `fleet connect` 與 `fleet autostart` 會指向執行檔自己的路徑，所以放在哪裡都能用。
 
 ## Windows 安裝檔是怎麼做的
