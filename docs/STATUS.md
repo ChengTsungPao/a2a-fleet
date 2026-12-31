@@ -46,7 +46,7 @@
 | 手機原生 App、語音入口 | 未做 | API 已是穩定合約 |
 | 用量配額 | 完成（選用） | `pool/`、[POOL.md](POOL.md) |
 | 一張圖看到整個 A2A 有哪些節點 | 完成 | Map 分頁（`web/views/map.js`） |
-| 讓別人方便下載、安裝、使用 | Repo 已公開，建置與發佈流程完成；還沒有發佈第一個 release | `packaging/`、`install/`、[DISTRIBUTION.md](DISTRIBUTION.md) |
+| 讓別人方便下載、安裝、使用 | 完成：Repo 已公開，第一個 release 是 v0.2.0；執行檔還沒有簽章 | `packaging/`、`install/`、[DISTRIBUTION.md](DISTRIBUTION.md) |
 | 掛到算力池出租給別人 | 只有設計與第一塊積木（配額） | [POOL.md](POOL.md)；需要雲端 |
 | 熱重載、速率限制 | 未做 | — |
 | 公開算力市集、金流 | 不做 | [ARCHITECTURE.md §8](../ARCHITECTURE.md#8-私有算力池) |

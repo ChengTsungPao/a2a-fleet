@@ -6,7 +6,7 @@
 
 | 誰 | 想做什麼 | 需要的東西 | 現況 |
 |---|---|---|---|
-| 個人 | 自己的幾台電腦與手機之間互相派工、對話、控制 | 每台下載執行檔 → `fleet up` → 配對碼 | 可用（執行檔已在本機建置並驗證；公開下載要等第一個 release） |
+| 個人 | 自己的幾台電腦與手機之間互相派工、對話、控制 | 每台下載執行檔 → `fleet up` → 配對碼 | 可用（從 [Releases](https://github.com/ChengTsungPao/a2a-fleet/releases) 下載） |
 | 小團隊、朋友 | 把彼此的機器配成一個私有池 | 同上，加上共用的 ZeroTier 網路；用量在 Fleet 頁可查 | 可用；要限制每個人的用量，設定 `[pool.quotas]`（見 [POOL.md](POOL.md)） |
 | 想出租算力的人 | 把機器掛到公共的池子給別人用 | 雲端 hub、帳號、沙盒、計費 | 只有設計（見 [POOL.md](POOL.md)）；需要先把 AWS 那段架起來 |
 
@@ -39,7 +39,6 @@ fleet connect claude
 
 | 限制 | 影響 | 之後 |
 |---|---|---|
-| 還沒有發佈第一個 release | 上面的下載網址現在是 404 | 推一個 `v*` 的 tag 就會產生；在那之前從原始碼安裝 |
 | 執行檔沒有程式碼簽章 | Windows SmartScreen、macOS Gatekeeper 會警告 | 申請簽章憑證；macOS 需要 notarization |
 | 沒有自動更新 | 要重新下載 | 加 `fleet upgrade` |
 | 沒有圖形化安裝程式與系統匣圖示 | 需要開 terminal 打一個指令 | 包一層桌面殼（Tauri 之類），API 不用改 |
@@ -51,4 +50,5 @@ fleet connect claude
 
 - Windows 執行檔在本機建置，放到沒有 Python 環境的目錄執行：`setup`、`serve`、健康檢查、Fleet 與 PC Remote 兩個網頁、14 個 MCP 工具、`fleet nodes`、`fleet pc-remote` 都正常。
 - 三個平台的建置與啟動檢查由 release 工作流程執行（每次執行前先在三個平台跑 lint 與測試；結果見 GitHub Actions 的 Release 工作流程紀錄）。
-- **沒有驗證**：下載用的 `get.ps1` / `get.sh`（release 還不存在，下載不到）、程式碼簽章、在別人的電腦上安裝。
+- v0.2.0 發佈後，在乾淨的 Ubuntu 24.04 容器用公開網址跑 `get.sh`：安裝、`fleet serve`、健康檢查都正常；`SHA256SUMS` 與所有附檔相符。
+- **沒有驗證**：`get.ps1` 與 macOS 的 `get.sh` 實際安裝（只確認下載網址可用）、程式碼簽章、在別人的電腦上安裝。
