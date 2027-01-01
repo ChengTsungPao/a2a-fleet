@@ -49,8 +49,8 @@ function zerotierHere(s, act) {
     step(3, "Reachable from your other computers", s.node.on_overlay,
       s.node.on_overlay ? h("div", { class: "small" }, "This node listens on ", h("span", { class: "mono" }, s.node.url), ".")
         : zt.overlay_address ? h("div", { class: "small" }, "ZeroTier gave this computer ", h("span", { class: "mono" }, zt.overlay_address),
-            ", but the node still listens on 127.0.0.1, so only this computer can reach it. Run the install script again (or ",
-            h("code", {}, "fleet setup"), ") and restart the node.")
+            ", but the node still listens on 127.0.0.1, so only this computer can reach it. Installed with the Windows setup program: it switches by itself within a minute, "
+            + "once no task is running. Otherwise run ", h("code", {}, "fleet setup"), " and restart the node.")
           : h("div", { class: "small muted" }, "Not yet: until ZeroTier is set up, only this computer can open this page (",
             h("span", { class: "mono" }, `http://127.0.0.1:${s.node.port}`), ").")));
 }

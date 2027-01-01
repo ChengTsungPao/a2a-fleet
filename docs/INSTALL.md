@@ -79,6 +79,18 @@ fleet unpair laptop              # 取消配對（兩邊各做一次）
 
 配對碼是六位數、只能用一次、10 分鐘內有效、錯 5 次就失效。**目前配對只支援 ZeroTier 內網，不支援經雲端配對。**
 
+## 用 Tailscale 代替 ZeroTier
+
+可以，但自動的部分都只認 ZeroTier，所以要手動指定位址。兩台都裝好 Tailscale 之後：
+
+```bash
+fleet setup --bind <這台的 Tailscale IP>     # 每台都要；已經設定過的改 fleet.toml 的 bind_host 與 public_url，再重啟節點
+fleet pair                                   # 第一台：顯示配對碼
+fleet pair 482-913 --host <第一台的 IP>      # 第二台
+```
+
+這種接法沒有實測過。**同一個區域網路**也能這樣指定位址，但節點是沒有加密的 HTTP，同網路的人可能看到 token，不建議。
+
 ## Windows 安裝檔
 
 從 v0.3.0 起，[Releases](https://github.com/ChengTsungPao/a2a-fleet/releases/latest) 附有 `fleet-windows-x86_64-setup.exe`。下載後點兩下安裝，不需要系統管理員權限、git 或 Python。裝好後節點在背景執行，沒有視窗；工作列右下角的圖示按右鍵可以：
@@ -89,7 +101,7 @@ fleet unpair laptop              # 取消配對（兩邊各做一次）
 - **Check for updates**：檢查新版。每天也會自動檢查一次，有新版會通知，**按下 Install 才會安裝**；有任務在執行時不會安裝
 - **Quit**：停止節點並關閉
 
-`fleet` 指令也會加進 PATH（開新的 terminal 生效），配對與接 harness 的步驟同下。這種裝法不會問要不要安裝 ZeroTier，要連其他電腦請在網頁的 Settings 頁設定。移除：Windows 設定 → 應用程式；設定與紀錄（`%USERPROFILE%\.a2a-fleet`）和工作目錄會留著，不要了再自己刪。
+`fleet` 指令也會加進 PATH（開新的 terminal 生效），配對與接 harness 的步驟同下。只用一台不需要其他工具。要連其他電腦，請在網頁的 Settings 頁安裝並加入 ZeroTier；拿到位址後，節點會在沒有任務時自動改聽 ZeroTier 位址並重新開啟網頁（手動設定過 `bind_host` 的不會動）。移除：Windows 設定 → 應用程式；設定與紀錄（`%USERPROFILE%\.a2a-fleet`）和工作目錄會留著，不要了再自己刪。
 
 第一次啟動時，Windows 防火牆可能會問要不要允許 `fleet.exe`，**請按允許**；沒允許的話，這台自己用都正常，但其他電腦連不進來（從原始碼安裝改用安裝檔時也會再問一次，因為程式的位置變了）。錯過了見[限制與注意事項](LIMITS.md#配對與網路)。
 

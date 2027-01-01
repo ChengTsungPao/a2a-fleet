@@ -27,7 +27,7 @@ CloseApplications=no
 
 [Messages]
 ; without administrator rights the installer cannot add a firewall rule itself
-FinishedLabel=Setup has finished installing [name].%n%nIf Windows asks whether to allow fleet.exe on your networks, choose Allow. Otherwise your other computers cannot reach this one.
+FinishedLabel=Setup has finished installing [name].%n%nOn one computer it works as it is. To connect several, each needs ZeroTier (free) on the same network: open the Settings page in [name] to set it up.%n%nIf Windows asks whether to allow fleet.exe on your networks, choose Allow. Otherwise your other computers cannot reach this one.
 
 [Tasks]
 Name: autostart; Description: "Start a2a-fleet when I sign in to Windows"

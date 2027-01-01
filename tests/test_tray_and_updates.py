@@ -153,6 +153,57 @@ def test_stopping_for_the_installer_spares_the_uninstaller_and_other_folders(tmp
     assert [p.killed for p in running] == [True, True, False, False]
 
 
+class Running:
+    pid = -1
+
+    def poll(self):
+        return None
+
+
+def waiting_node(tmp_path, monkeypatch, *setup_args):
+    """A node set up on a computer without ZeroTier, running under the icon."""
+    from a2a_fleet.net import discovery
+
+    monkeypatch.setattr(discovery, "overlay_address", lambda: None)
+    cfg = tmp_path / "fleet.toml"
+    base = ["--config", str(cfg), "setup", "--no-zerotier"]
+    main([*base, "--workdir", str(tmp_path), "--port", "8765", *setup_args])
+    node = tray.Node(cfg)
+    node.running, node.child = True, Running()
+    monkeypatch.setattr(node, "busy", lambda: 0)
+    monkeypatch.setattr(node, "setup", lambda: main(base))
+    monkeypatch.setattr(node, "stop", lambda: None)
+    return node, lambda: monkeypatch.setattr(discovery, "overlay_address", lambda: "10.9.8.7")
+
+
+def test_the_node_moves_to_zerotier_once_it_has_an_address(tmp_path, monkeypatch):
+    node, zerotier_ready = waiting_node(tmp_path, monkeypatch)
+    assert node.waits_for_zerotier() and not node.move_to_zerotier()
+    zerotier_ready()
+    assert node.move_to_zerotier() and not node.running
+    assert node.url() == "http://10.9.8.7:8765" and node.config().public_url == node.url()
+    node.running = True
+    assert not node.move_to_zerotier(), "once is enough"
+
+
+def test_a_node_kept_to_this_computer_on_purpose_is_never_opened(tmp_path, monkeypatch):
+    node, zerotier_ready = waiting_node(tmp_path, monkeypatch, "--bind", "127.0.0.1")
+    zerotier_ready()
+    assert not node.move_to_zerotier()
+    assert node.config().bind_host == "127.0.0.1"
+
+
+def test_moving_waits_for_tasks_and_leaves_a_node_started_elsewhere(tmp_path, monkeypatch):
+    node, zerotier_ready = waiting_node(tmp_path, monkeypatch)
+    zerotier_ready()
+    monkeypatch.setattr(node, "busy", lambda: 1)
+    assert not node.move_to_zerotier()
+    monkeypatch.setattr(node, "busy", lambda: 0)
+    node.child = None
+    assert not node.move_to_zerotier()
+    assert node.config().bind_host == "127.0.0.1"
+
+
 def test_a_program_without_a_console_starts(monkeypatch):
     monkeypatch.setattr(sys, "stdout", None)
     monkeypatch.setattr(sys, "stderr", None)
