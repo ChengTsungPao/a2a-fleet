@@ -20,6 +20,7 @@
 
 | 限制 | 影響 | 怎麼辦 |
 |---|---|---|
+| Windows 防火牆沒允許 `fleet.exe` | 這台自己用都正常，但其他電腦看它是離線（`ConnectTimeout`），而它看得到別人 | Windows 設定 → 防火牆 → 允許應用程式通過防火牆，勾選 `fleet.exe`（ZeroTier 網路通常屬於「公用」）；需要系統管理員。裝了其他防火牆軟體就在那裡允許 |
 | 配對只支援 ZeroTier 內網 | 不能經雲端配對 | 兩台都加入同一個 ZeroTier 網路 |
 | 自動探索只認 ZeroTier 介面 | Tailscale（/32 位址）找不到對方 | `fleet pair <code> --host <ip>` |
 | 探索只問預設 port | 對方用了別的 port 就找不到 | `--port <n>`，或 `--host <ip>:<port>` |
