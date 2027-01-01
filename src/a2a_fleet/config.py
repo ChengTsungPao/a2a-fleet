@@ -230,6 +230,10 @@ def toml_str(s: str) -> str:
     return json.dumps(s, ensure_ascii=False).replace("\x7f", "\\u007f")  # TOML's escapes are JSON's, plus DEL
 
 
+# Written after bind_host by a setup that found no ZeroTier. Without it, 127.0.0.1 is the
+# owner's choice and nothing may open the node to other computers on its own.
+UNTIL_ZEROTIER = "  # until ZeroTier is set up"
+
 INIT_TEMPLATE = """\
 # a2a-fleet node configuration. See docs/CONFIG.md for every option.
 node_name = {node_name}

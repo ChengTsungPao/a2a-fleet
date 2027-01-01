@@ -17,7 +17,7 @@
 - **網頁**：電腦與手機都能派工、審批、看進度，也能遠端操作電腦（選用）。
 - **聊天機器人**：Telegram、LINE、Slack 通知與審批；Discord 只通知。
 
-不需要雲端，也不需要帳號：電腦之間走你自己的 [ZeroTier](https://www.zerotier.com/) 內網。
+fleet 本身不需要雲端或帳號。**只用一台電腦不需要其他工具；要連接多台，每台都要加入同一個私人網路**，建議用 [ZeroTier](https://www.zerotier.com/)（免費方案就夠；會自動找到對方）。[Tailscale](https://tailscale.com/) 也可以，但要自己設定位址，見[安裝說明](docs/INSTALL.md#用-tailscale-代替-zerotier)。
 
 ## 快速開始
 

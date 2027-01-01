@@ -26,7 +26,7 @@ from pathlib import Path
 
 from .. import state
 from ..agents import resolve_command
-from ..config import INIT_TEMPLATE, config_path, load_config, toml_str
+from ..config import INIT_TEMPLATE, UNTIL_ZEROTIER, config_path, load_config, toml_str
 from ..core.errors import Refused
 from ..host import zerotier
 from ..host.agents import installed_agents
@@ -134,7 +134,8 @@ def cmd_setup(a: argparse.Namespace) -> None:
     if not bind and not a.no_zerotier and (a.zerotier or sys.stdin.isatty()):
         bind = zerotier.ensure(a.zerotier, assume_yes=bool(a.zerotier))
         print()
-    if not bind:
+    fallback = not bind
+    if fallback:
         bind = "127.0.0.1"
         print("No ZeroTier interface found: listening on 127.0.0.1 only, so other machines cannot reach\n"
               "this node. Run `fleet zerotier <network id>` to install ZeroTier and join, then\n"
@@ -144,7 +145,7 @@ def cmd_setup(a: argparse.Namespace) -> None:
     workdir.mkdir(parents=True, exist_ok=True)
     wd = str(workdir).replace("\\", "/")
     name = a.node_name or platform.node().lower() or "node"
-    text = INIT_TEMPLATE.format(node_name=toml_str(name), bind_host=toml_str(bind),
+    text = INIT_TEMPLATE.format(node_name=toml_str(name), bind_host=toml_str(bind) + (UNTIL_ZEROTIER if fallback else ""),
                                 workdir=toml_str(wd), workdir_glob=toml_str(wd + "/**"))
     text = text.replace("port = 8765\n", f"port = {port}\npublic_url = {toml_str(f'http://{bind}:{port}')}\n", 1)
     agents = installed_agents()

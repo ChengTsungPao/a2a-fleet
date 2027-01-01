@@ -18,8 +18,9 @@ from pathlib import Path
 import httpx
 
 from .. import __version__, state
-from ..config import Config, config_path, load_config
+from ..config import UNTIL_ZEROTIER, Config, config_path, load_config
 from ..host import updates
+from ..net import discovery
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 CHECK_EVERY_S = 5
@@ -61,7 +62,7 @@ class Node:
             return False
 
     def setup(self) -> None:
-        """First run: write the config. ZeroTier can be added later on the Settings page."""
+        """Write the config, or bring it up to date with this computer (a ZeroTier address, new agents)."""
         r = subprocess.run([*fleet_argv(), "--config", str(self.path), "setup", "--no-zerotier"],
                            stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
                            creationflags=NO_WINDOW)
@@ -79,6 +80,22 @@ class Node:
             self.child = subprocess.Popen(
                 [*fleet_argv(), "--config", str(self.path), "serve", "--log-level", "warning"],
                 stdin=subprocess.DEVNULL, stdout=out, stderr=out, creationflags=NO_WINDOW)
+
+    def waits_for_zerotier(self) -> bool:
+        """Set up without ZeroTier, so it listens on this computer only for now."""
+        return UNTIL_ZEROTIER in self.path.read_text(encoding="utf-8")
+
+    def move_to_zerotier(self) -> bool:
+        """Once ZeroTier gave this computer an address, listen there. Only for a node this program
+        started and that has no work: one started elsewhere cannot be restarted from here."""
+        if not (self.running and self.child and self.child.poll() is None):
+            return False
+        if not self.waits_for_zerotier() or not discovery.overlay_address() or self.busy():
+            return False
+        self.setup()
+        self.stop()
+        self.running = False
+        return not self.waits_for_zerotier()
 
     def busy(self) -> int:
         """How many tasks this node is running or has waiting."""
@@ -232,7 +249,7 @@ class Tray:
 
     def watch(self) -> None:
         """Background thread: the node every few seconds, new versions once a day."""
-        first = not self.node.path.is_file()
+        first, moved = not self.node.path.is_file(), False
         since_check = UPDATE_EVERY_S
         while not self.quitting.is_set():
             try:
@@ -240,13 +257,21 @@ class Tray:
                     self.node.setup()
                 before = self.node.running
                 self.node.tick()
+                moved = self.node.move_to_zerotier() or moved
                 if before != self.node.running:
                     self.icon.title = self.status()
                     self.icon.update_menu()
                 if first and self.node.running:
                     first = False
                     self.open()
-                    self.tell("Your node is running. To sign in: right-click this icon, Copy sign-in token.")
+                    self.tell("Your node is running. To sign in: right-click this icon, Copy sign-in token."
+                              + (" To reach other computers, set up ZeroTier on the Settings page."
+                                 if self.node.waits_for_zerotier() else ""))
+                elif moved and self.node.running:
+                    moved = False
+                    self.open()  # the page at the old address is gone
+                    self.tell("ZeroTier is ready: your other computers can reach this one now. "
+                              "If Windows asks about fleet.exe, choose Allow.")
             except Exception as e:  # a broken config or a full disk: say so and keep trying
                 self.icon.title = f"a2a-fleet: {e}"[:120]
             since_check += CHECK_EVERY_S
