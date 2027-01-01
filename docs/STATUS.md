@@ -59,6 +59,7 @@
 - **安裝與配對**：
   - `install.ps1` 在隔離的位置完整跑過（安裝、`fleet setup` 偵測到真實的 ZeroTier 位址）。
   - 兩個節點綁在真實的 ZeroTier 位址上，`fleet discover` 掃描真實的 /24 子網找到彼此，`fleet pair` 以配對碼配對，之後互相 `fleet ask` 成功；重啟後配對仍在。
+- **Windows 安裝檔**：在第二台實體電腦上取代從原始碼安裝的舊版，設定與配對都保留；結束節點後自動重啟；允許防火牆後，從另一台問它的 agent 得到回答。
 - **兩台實體電腦**：經 ZeroTier 配對，互相看得到狀態，並從一台問另一台的 agent 得到回答。
 - **Harness 對 harness**：
   - Claude Code（HTTP MCP）→ Codex，同一個 thread 追問成功。
